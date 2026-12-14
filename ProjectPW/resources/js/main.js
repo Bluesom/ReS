@@ -1,14 +1,8 @@
-const API_BASE_URL = '/api'
-const apiFetch = (url, options = {}) => fetch(url, {
-    ...options,
-    headers: {
-        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
-        'Accept': 'application/json',
-        ...(options.headers || {}),
-    },
-})
+import { API_BASE_URL, apiFetch } from './api.js'
 const resolveImagePath = (imagePath) => typeof imagePath === 'string'
-    ? imagePath.replace(/^(?:\.\/|\/)?Assets\//i, '/assets/')
+    ? imagePath
+        .replace(/^(?:\.\/|\/)?Assets\//i, '/assets/')
+        .replace(/^(?:\.\/|\/)?Storage\/Assets\//i, '/storage/assets/')
     : ''
 
 // Apply the scrolled appearance to the fixed navbar.
@@ -49,11 +43,16 @@ if (bookNowLink) {
 
 const publicOffers = document.querySelector('#public-offers')
 if (publicOffers) {
+    const emptyState = publicOffers.firstElementChild.cloneNode(true)
+    publicOffers.querySelector('p').textContent = 'Loading current offers...'
     apiFetch(`${API_BASE_URL}/offers`)
         .then(async (response) => {
             const offers = await response.json()
             if (!response.ok) throw new Error(offers.error || 'Could not load current offers.')
-            if (!offers.length) return
+            if (!offers.length) {
+                publicOffers.replaceChildren(emptyState)
+                return
+            }
 
             publicOffers.replaceChildren(...offers.map((offer) => {
                 const article = document.createElement('article')

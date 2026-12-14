@@ -16,6 +16,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -542,12 +543,10 @@ class HotelApiController extends Controller
             return response()->json(['error' => 'The selected file does not match its image format.'], 400);
         }
         $name = 'room-'.Str::uuid().'.'.$formats[$mime][0];
-        $directory = public_path('assets');
-        if (!is_dir($directory) && !mkdir($directory, 0755, true) && !is_dir($directory)) {
-            throw new HttpException(500, 'Could not create the public image directory.');
+        if (!Storage::disk('public')->put('assets/'.$name, $content)) {
+            throw new HttpException(500, 'Could not store the uploaded image.');
         }
-        file_put_contents($directory.DIRECTORY_SEPARATOR.$name, $content, LOCK_EX);
-        return response()->json(['imagePath' => './Assets/'.$name], 201);
+        return response()->json(['imagePath' => './Storage/Assets/'.$name], 201);
     }
 
     private function roomTypeInput(Request $request): array
@@ -636,9 +635,11 @@ class HotelApiController extends Controller
 
     private function validateImagePath(string $imagePath, string $label): void
     {
-        if ($imagePath !== '' && (!str_starts_with($imagePath, './Assets/') ||
+        $isLocalImage = str_starts_with($imagePath, './Assets/') ||
+            str_starts_with($imagePath, './Storage/Assets/');
+        if ($imagePath !== '' && (!$isLocalImage ||
             str_contains($imagePath, '..') || preg_match('/["\'<>\s\x00-\x1f\\\\]/', $imagePath))) {
-            throw new HttpException(400, "{$label} must be a local path inside the Assets folder, such as ./Assets/photo.jpg.");
+            throw new HttpException(400, "{$label} must be a local path inside the Assets folder.");
         }
     }
 

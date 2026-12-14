@@ -1,14 +1,8 @@
-const API_BASE_URL = '/api';
-const apiFetch = (url, options = {}) => fetch(url, {
-    ...options,
-    headers: {
-        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
-        'Accept': 'application/json',
-        ...(options.headers || {}),
-    },
-});
+import { API_BASE_URL, apiFetch } from './api.js';
 const resolveImagePath = (imagePath) => typeof imagePath === 'string'
-    ? imagePath.replace(/^(?:\.\/|\/)?Assets\//i, '/assets/')
+    ? imagePath
+        .replace(/^(?:\.\/|\/)?Assets\//i, '/assets/')
+        .replace(/^(?:\.\/|\/)?Storage\/Assets\//i, '/storage/assets/')
     : '';
 const getAdminHeaders = (headers = {}) => ({
     ...headers,
@@ -741,17 +735,12 @@ const handleModalSave = async () => {
     const selectedOffer = state.offers.find((offer) => offer.id === selectedOfferId) ||
         (booking.appliedOffer?.id === selectedOfferId ? booking.appliedOffer : null)
     try {
-        const updatedBooking = await updateBooking(activeBookingId, {
+        await updateBooking(activeBookingId, {
             status: newStatus,
             roomId,
             offerId: selectedOffer?.id || null,
         })
-        state.bookings = state.bookings.map((booking) =>
-            booking.id === updatedBooking.id
-                ? { ...booking, ...updatedBooking, appliedOffer: updatedBooking.appliedOffer || null }
-                : booking
-        )
-        renderAll()
+        await init()
         closeBookingModal()
     } catch (error) {
         alert(error.message)
@@ -1228,11 +1217,8 @@ const init = async () => {
                 offer.imagePath = imagePath
                 saveButton.textContent = 'Saving offer…'
             }
-            const savedOffer = await saveOffer(offerId, offer)
-            state.offers = offerId
-                ? state.offers.map((item) => item.id === offerId ? savedOffer : item)
-                : [...state.offers, savedOffer]
-            renderOffersTable(state.offers)
+            await saveOffer(offerId, offer)
+            await init()
             document.querySelector('#offers-feedback').textContent = offerId ? 'Offer updated.' : 'Offer created.'
             document.querySelector('#offers-feedback').classList.remove('hidden')
             document.querySelector('#offer-modal').close()
@@ -1262,8 +1248,7 @@ const init = async () => {
         feedback.classList.add('hidden')
         try {
             await deleteOffer(offer.id)
-            state.offers = state.offers.filter((item) => item.id !== offer.id)
-            renderOffersTable(state.offers)
+            await init()
             feedback.textContent = 'Offer deleted.'
             feedback.classList.remove('hidden')
         } catch (deleteError) {

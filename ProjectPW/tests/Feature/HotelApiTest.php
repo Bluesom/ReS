@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Services\JwtService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class HotelApiTest extends TestCase
@@ -21,6 +22,43 @@ class HotelApiTest extends TestCase
     {
         parent::setUp();
         config(['app.key' => str_repeat('test-signing-key-', 3)]);
+    }
+
+    public function test_cors_preflight_allows_the_configured_frontend_origin(): void
+    {
+        $response = $this->options('/api/rooms', [], [
+            'Origin' => 'http://localhost:165',
+            'Access-Control-Request-Method' => 'POST',
+            'Access-Control-Request-Headers' => 'authorization,content-type',
+        ]);
+
+        $response->assertNoContent()
+            ->assertHeader('Access-Control-Allow-Origin', 'http://localhost:165');
+        $this->assertStringContainsString(
+            'authorization',
+            strtolower($response->headers->get('Access-Control-Allow-Headers', ''))
+        );
+        $this->assertStringContainsString(
+            'content-type',
+            strtolower($response->headers->get('Access-Control-Allow-Headers', ''))
+        );
+    }
+
+    public function test_admin_image_upload_uses_public_storage_and_returns_a_compatible_path(): void
+    {
+        Storage::fake('public');
+        $token = $this->jwtToken($this->admin());
+
+        $response = $this->call('POST', '/api/uploads/image', [], [], [], [
+            'HTTP_AUTHORIZATION' => 'Bearer '.$token,
+            'CONTENT_TYPE' => 'image/jpeg',
+            'HTTP_ACCEPT' => 'application/json',
+        ], "\xff\xd8\xff");
+
+        $response->assertCreated();
+        $imagePath = $response->json('imagePath');
+        $this->assertStringStartsWith('./Storage/Assets/', $imagePath);
+        Storage::disk('public')->assertExists('assets/'.basename($imagePath));
     }
 
     public function test_admin_routes_preserve_occupied_room_status_and_require_admin_authentication(): void
