@@ -6,6 +6,19 @@
 		<meta name="csrf-token" content="{{ csrf_token() }}">
 		<title>Book a Stay | Grand Hotel Misurina</title>
 		<meta name="description" content="Plan your stay beside Lake Misurina at Grand Hotel Misurina.">
+		<link rel="canonical" href="{{ rtrim(config('app.url'), '/') }}/book">
+		<meta property="og:type" content="website">
+		<meta property="og:site_name" content="Grand Hotel Misurina">
+		<meta property="og:title" content="Book a Stay | Grand Hotel Misurina">
+		<meta property="og:description" content="Plan your stay beside Lake Misurina at Grand Hotel Misurina.">
+		<meta property="og:url" content="{{ rtrim(config('app.url'), '/') }}/book">
+		<meta property="og:image" content="{{ asset('assets/destination-alpe-siusi.jpg') }}">
+		<meta name="twitter:card" content="summary_large_image">
+		<link rel="preload" as="image" href="{{ asset('assets/destination-alpe-siusi.webp') }}" fetchpriority="high">
+		<link rel="preconnect" href="https://fonts.googleapis.com">
+		<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+		<link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+		<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap">
 		@vite(['resources/css/output.css', 'resources/js/main.js'])
 		<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css">
 	</head>
@@ -14,7 +27,7 @@
 		<nav class="fixed inset-x-0 top-0 z-50 h-20 bg-forest transition-all duration-300">
 			<div class="container mx-auto flex h-full w-[min(90%,1280px)] items-center justify-between">
 				<a class="nav-brand font-display text-lg font-semibold text-white sm:text-xl" href="{{ url('/') }}">
-					<h4>Grand Hotel Misurina</h4>
+					<span>Grand Hotel Misurina</span>
 				</a>
 				<ul class="nav_menu invisible pointer-events-none absolute right-0 top-[calc(100%+0.75rem)] z-20 flex w-[min(20rem,calc(100vw-2rem))] translate-y-2 flex-col gap-1 rounded-md border border-white/10 bg-forest p-2 opacity-0 shadow-2xl transition-all duration-200 md:visible md:pointer-events-auto md:static md:w-auto md:translate-y-0 md:flex-row md:items-center md:gap-8 md:border-0 md:bg-transparent md:p-0 md:opacity-100 md:shadow-none" id="primary-navigation">
 					<li><a class="nav-link block px-4 py-3 text-sm text-white/85 transition md:px-0 md:py-2" href="{{ url('/#Home') }}">Explore Hotels</a></li>
@@ -31,7 +44,7 @@
 
 		<main class="min-h-svh pt-20" aria-label="Booking page">
 			<!-- Booking page introduction -->
-			<section class="booking-hero py-16 text-white sm:py-24" style="--booking-background-image: url('{{ asset('assets/destination-alpe-siusi.jpg') }}')">
+			<section class="booking-hero py-16 text-white sm:py-24" style="--booking-background-image: url('{{ asset('assets/destination-alpe-siusi.webp') }}')">
 				<div class="container mx-auto w-[min(90%,1120px)]">
 					<p class="mb-3 text-xs font-bold uppercase tracking-[0.18em] text-sun">Your alpine escape starts here</p>
 					<h1 class="font-display text-5xl font-semibold leading-none text-white sm:text-7xl">Plan your stay</h1>

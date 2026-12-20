@@ -363,7 +363,7 @@ const renderRoomTypes = () => {
     document.querySelector('#room-types-empty').classList.toggle('hidden', state.roomTypes.length > 0)
     container.innerHTML = state.roomTypes.map((roomType) => `
         <article class="overflow-hidden rounded-md border border-forest/10 bg-white shadow-sm">
-            ${roomType.imagePath ? `<img src="${escapeHtml(resolveImagePath(roomType.imagePath))}" alt="${escapeHtml(roomType.name)}" class="h-44 w-full object-cover" loading="lazy">` : '<div class="grid h-44 place-items-center bg-mist text-forest/50"><i class="fa-solid fa-bed text-3xl" aria-hidden="true"></i></div>'}
+            ${roomType.imagePath ? `<img src="${escapeHtml(resolveImagePath(roomType.imagePath))}" alt="${escapeHtml(roomType.name)}" class="h-44 w-full object-cover" loading="lazy" decoding="async">` : '<div class="grid h-44 place-items-center bg-mist text-forest/50"><i class="fa-solid fa-bed text-3xl" aria-hidden="true"></i></div>'}
             <div class="space-y-3 p-5">
                 <div class="flex items-start justify-between gap-3"><h4 class="font-semibold text-forest">${escapeHtml(roomType.name)}</h4><span class="shrink-0 text-sm font-semibold text-clay">${formatCurrency(roomType.ratePerNight)} / night</span></div>
                 <p class="text-sm text-ink/65">${escapeHtml(roomType.description || 'No description yet.')}</p>
@@ -664,11 +664,13 @@ const setRoomTypePhotoPreview = (imagePath, displayName) => {
     if (!imagePath) {
         preview.classList.add('hidden')
         image.removeAttribute('src')
+        image.alt = 'Selected room type photo preview'
         document.querySelector('#room-type-photo-name').textContent = ''
         document.querySelector('#room-type-photo-remove').classList.add('hidden')
         return
     }
     image.src = resolveImagePath(imagePath)
+    image.alt = displayName ? `Selected room type photo: ${displayName}` : 'Selected room type photo preview'
     document.querySelector('#room-type-photo-name').textContent = displayName
     document.querySelector('#room-type-photo-remove').classList.remove('hidden')
     preview.classList.remove('hidden')
@@ -704,7 +706,7 @@ const openRoomDetails = (roomId) => {
         <p><span class="text-ink/50">Features:</span> ${escapeHtml([roomType?.bedType ? `${roomType.bedType} bed` : '', roomType?.sofa ? 'Sofa' : '', roomType?.smokingAllowed ? 'Smoking allowed' : 'Non-smoking', roomType?.mealPlan || 'No meals', ...(Array.isArray(roomType?.amenities) ? roomType.amenities : [])].filter(Boolean).join(' · '))}</p>
         <p><span class="text-ink/50">Floor:</span> ${escapeHtml(room.floor)} · <span class="text-ink/50">Rate:</span> ${formatCurrency(room.ratePerNight)} / night</p>
         <p><span class="text-ink/50">Status:</span> ${escapeHtml(formatStatusLabel(stay.status))}</p>
-        ${roomType?.imagePath ? `<img src="${escapeHtml(resolveImagePath(roomType.imagePath))}" alt="${escapeHtml(roomType.name)}" class="h-44 w-full rounded-sm object-cover">` : ''}
+        ${roomType?.imagePath ? `<img src="${escapeHtml(resolveImagePath(roomType.imagePath))}" alt="${escapeHtml(roomType.name)}" class="h-44 w-full rounded-sm object-cover" loading="lazy" decoding="async">` : ''}
         ${booking ? `
             <div class="mt-2 rounded-sm bg-paper p-4">
                 <h3 class="mb-2 font-semibold text-forest">${stay.status === 'occupied' ? 'Current guest' : stay.status === 'overdue' ? 'Overdue stay / arrival' : stay.status === 'pending' ? 'Pending booking request' : 'Upcoming guest'}</h3>

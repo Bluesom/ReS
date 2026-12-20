@@ -6,9 +6,10 @@ const resolveImagePath = (imagePath) => typeof imagePath === 'string'
     : ''
 
 // Apply the scrolled appearance to the fixed navbar.
+const navbar = document.querySelector('nav')
 window.addEventListener('scroll', () => {
-    document.querySelector('nav').classList.toggle('window-scroll', window.scrollY > 0)
-})
+    navbar.classList.toggle('window-scroll', window.scrollY > 0)
+}, { passive: true })
 
 // Manage the mobile menu, link selection, and Escape-key dismissal.
 const navMenu = document.querySelector('#primary-navigation')
@@ -44,13 +45,13 @@ if (bookNowLink) {
 const publicOffers = document.querySelector('#public-offers')
 if (publicOffers) {
     const emptyState = publicOffers.firstElementChild.cloneNode(true)
-    publicOffers.querySelector('p').textContent = 'Loading current offers...'
     apiFetch(`${API_BASE_URL}/offers`)
         .then(async (response) => {
             const offers = await response.json()
             if (!response.ok) throw new Error(offers.error || 'Could not load current offers.')
             if (!offers.length) {
                 publicOffers.replaceChildren(emptyState)
+                publicOffers.setAttribute('aria-busy', 'false')
                 return
             }
 
@@ -63,6 +64,7 @@ if (publicOffers) {
                     image.src = resolveImagePath(offer.imagePath)
                     image.alt = offer.title
                     image.loading = 'lazy'
+                    image.decoding = 'async'
                     article.append(image)
                 }
                 const content = document.createElement('div')
@@ -90,6 +92,7 @@ if (publicOffers) {
                 article.append(content)
                 return article
             }))
+            publicOffers.setAttribute('aria-busy', 'false')
         })
         .catch((error) => {
             console.error('Public offers loading failed:', error)
@@ -97,6 +100,7 @@ if (publicOffers) {
             unavailable.className = 'border-t border-forest/15 pt-6 text-sm leading-7 text-clay'
             unavailable.textContent = 'Current offers could not be loaded. Please try again later.'
             publicOffers.replaceChildren(unavailable)
+            publicOffers.setAttribute('aria-busy', 'false')
         })
 }
 
@@ -613,6 +617,7 @@ document.querySelectorAll('.auth-form').forEach((form) => {
                                     image.alt = roomType.name
                                     image.className = 'h-48 w-full object-cover'
                                     image.loading = 'lazy'
+                                    image.decoding = 'async'
                                     roomTypePreview.append(image)
                                 }
                                 const details = document.createElement('div')

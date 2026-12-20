@@ -6,6 +6,11 @@
 		<meta name="csrf-token" content="{{ csrf_token() }}">
 		<title>Create an Account | Grand Hotel Misurina</title>
 		<meta name="description" content="Create your Grand Hotel Misurina guest account.">
+		<meta name="robots" content="noindex, nofollow">
+		<link rel="preconnect" href="https://fonts.googleapis.com">
+		<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+		<link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+		<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap">
 		@vite(['resources/css/output.css', 'resources/js/main.js'])
 		<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css">
 	</head>
@@ -14,7 +19,7 @@
 		<nav class="fixed inset-x-0 top-0 z-50 h-20 bg-forest transition-all duration-300">
 			<div class="container mx-auto flex h-full w-[min(90%,1280px)] items-center justify-between">
 				<a class="nav-brand font-display text-lg font-semibold text-white sm:text-xl" href="{{ url('/#Home') }}">
-					<h4>Grand Hotel Misurina</h4>
+					<span>Grand Hotel Misurina</span>
 				</a>
 				<ul class="nav_menu invisible pointer-events-none absolute right-0 top-[calc(100%+0.75rem)] z-20 flex w-[min(20rem,calc(100vw-2rem))] translate-y-2 flex-col gap-1 rounded-md border border-white/10 bg-forest p-2 opacity-0 shadow-2xl transition-all duration-200 md:visible md:pointer-events-auto md:static md:w-auto md:translate-y-0 md:flex-row md:items-center md:gap-6 md:border-0 md:bg-transparent md:p-0 md:opacity-100 md:shadow-none" id="primary-navigation">
 					<li><a class="nav-link block px-4 py-3 text-sm text-white/85 transition md:px-0 md:py-2" href="{{ url('/#Home') }}">Explore Hotels</a></li>
@@ -32,7 +37,7 @@
 		<!-- Guest account registration -->
 		<main class="flex min-h-svh items-center justify-center bg-mist px-5 pb-8 pt-24 sm:px-8">
 			<div class="mx-auto grid max-w-5xl overflow-hidden rounded-sm bg-white shadow-xl md:grid-cols-[0.9fr_1.1fr]">
-				<section class="auth-visual auth-visual-register flex flex-col justify-between p-8 text-white sm:p-12" style="--auth-background-image: url('{{ asset('assets/destination-tre-cime.jpg') }}')">
+				<section class="auth-visual auth-visual-register flex flex-col justify-between p-8 text-white sm:p-12" style="--auth-background-image: url('{{ asset('assets/destination-tre-cime.webp') }}')">
 					<div>
 						<p class="mb-4 text-xs font-bold uppercase tracking-[0.18em] text-sun">A warm welcome</p>
 						<h1 class="font-display text-4xl font-semibold leading-tight sm:text-5xl">Make room for the mountains.</h1>

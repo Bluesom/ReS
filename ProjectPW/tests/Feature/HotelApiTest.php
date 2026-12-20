@@ -26,14 +26,23 @@ class HotelApiTest extends TestCase
 
     public function test_cors_preflight_allows_the_configured_frontend_origin(): void
     {
+        config(['cors.allowed_origins' => [
+            'http://localhost:165',
+            'https://hotel.example.com',
+        ]]);
+
         $response = $this->options('/api/rooms', [], [
-            'Origin' => 'http://localhost:165',
+            'Origin' => 'https://hotel.example.com',
             'Access-Control-Request-Method' => 'POST',
             'Access-Control-Request-Headers' => 'authorization,content-type',
         ]);
 
         $response->assertNoContent()
-            ->assertHeader('Access-Control-Allow-Origin', 'http://localhost:165');
+            ->assertHeader('Access-Control-Allow-Origin', 'https://hotel.example.com');
+        $allowedMethods = strtoupper($response->headers->get('Access-Control-Allow-Methods', ''));
+        foreach (['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as $method) {
+            $this->assertStringContainsString($method, $allowedMethods);
+        }
         $this->assertStringContainsString(
             'authorization',
             strtolower($response->headers->get('Access-Control-Allow-Headers', ''))
@@ -42,6 +51,11 @@ class HotelApiTest extends TestCase
             'content-type',
             strtolower($response->headers->get('Access-Control-Allow-Headers', ''))
         );
+
+        $this->options('/api/rooms', [], [
+            'Origin' => 'https://unlisted.example.com',
+            'Access-Control-Request-Method' => 'POST',
+        ])->assertHeaderMissing('Access-Control-Allow-Origin');
     }
 
     public function test_admin_image_upload_uses_public_storage_and_returns_a_compatible_path(): void
@@ -137,6 +151,26 @@ class HotelApiTest extends TestCase
         $this->withToken('invalid')->getJson('/api/programs')->assertUnauthorized()
             ->assertJsonPath('message', 'Token is invalid.');
 
+        $guest = User::query()->create([
+            'source_id' => 'G-PROGRAM-TEST',
+            'role' => 'guest',
+            'name' => 'Program Guest',
+            'email' => 'program-guest@example.test',
+            'password' => Hash::make('Password1'),
+            'password_scheme' => 'laravel',
+        ]);
+        $guest->guestProfile()->create([
+            'guest_number' => 'G-100',
+            'country' => 'Indonesia',
+            'phone' => '+628123456789',
+        ]);
+        $guestToken = $this->jwtToken($guest);
+        $this->withToken($guestToken)->getJson('/api/programs')->assertUnauthorized()
+            ->assertJsonPath('error', 'An administrator must log in to access this data.');
+        $this->withToken($guestToken)->postJson('/api/programs', [
+            'name' => 'Guest Program',
+        ])->assertUnauthorized();
+
         $admin = $this->admin();
         $login = $this->postJson('/api/login', [
             'email' => $admin->email,
@@ -159,6 +193,10 @@ class HotelApiTest extends TestCase
             'name' => 'Program B',
         ])->assertOk()
             ->assertJsonPath('data.name', 'Program B');
+        $this->withToken($token)->patchJson('/api/programs/'.$programId, [
+            'name' => 'Program C',
+        ])->assertOk()
+            ->assertJsonPath('data.name', 'Program C');
         $this->withToken($token)->deleteJson('/api/programs/'.$programId)->assertOk()
             ->assertJsonPath('message', 'Program deleted.');
         $this->assertDatabaseMissing('programs', ['id' => $programId]);

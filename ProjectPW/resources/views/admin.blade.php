@@ -5,8 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Admin Dashboard | Grand Hotel Misurina</title>
     <meta name="description" content="Staff dashboard for managing Grand Hotel Misurina bookings, rooms, and guests.">
+    <meta name="robots" content="noindex, nofollow">
     <meta name="csrf-token" content="{{ csrf_token() }}">
 
+	<link rel="preconnect" href="https://fonts.googleapis.com">
+	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+	<link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+	<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap">
 	@vite(['resources/css/output.css', 'resources/js/dashboardAdmin.js'])
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css">
 </head>
@@ -473,7 +478,7 @@
                 <span class="text-xs font-normal text-ink/55">JPEG, PNG, or WebP · maximum 5 MB. The image will be saved in the project Assets folder.</span>
                 <input name="imagePath" type="hidden">
                 <div id="room-type-photo-preview" class="hidden overflow-hidden rounded-sm border border-forest/10">
-                    <img class="max-h-56 w-full object-cover" alt="Room type photo preview">
+                    <img class="max-h-56 w-full object-cover" alt="Selected room type photo preview" loading="lazy" decoding="async">
                     <div class="flex items-center justify-between gap-3 bg-paper px-3 py-2">
                         <span id="room-type-photo-name" class="truncate text-xs font-normal text-ink/65"></span>
                         <button id="room-type-photo-remove" type="button" class="shrink-0 text-xs font-semibold text-clay underline">Remove photo</button>

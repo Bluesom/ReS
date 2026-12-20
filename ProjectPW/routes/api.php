@@ -20,7 +20,7 @@ Route::middleware('jwt')->get('/user', function (Request $request) {
 Route::middleware(['jwt', 'role:guest'])->group(function () {
     Route::get('/auth/guest-session', [HotelApiController::class, 'guestSession']);
     Route::get('/auth/guest-profile', [HotelApiController::class, 'guestProfile']);
-    Route::patch('/auth/guest-profile', [HotelApiController::class, 'updateGuestProfile']);
+    Route::match(['put', 'patch'], '/auth/guest-profile', [HotelApiController::class, 'updateGuestProfile']);
     Route::post('/auth/guest-bookings', [HotelApiController::class, 'guestBookings']);
     Route::post('/auth/logout', [HotelApiController::class, 'logout']);
 });
@@ -32,29 +32,29 @@ Route::middleware(['jwt', 'role:admin'])->group(function () {
     // JSON Server exposed collection reads to the dashboard; keep those same
     // source-facing IDs and routes while backing them with Eloquent.
     Route::get('/bookings', [HotelApiController::class, 'bookings']);
-    Route::patch('/bookings/{id}', [HotelApiController::class, 'updateBooking']);
+    Route::match(['put', 'patch'], '/bookings/{id}', [HotelApiController::class, 'updateBooking']);
     Route::get('/rooms', [HotelApiController::class, 'rooms']);
     Route::post('/rooms', [HotelApiController::class, 'createRoom']);
-    Route::patch('/rooms/{id}', [HotelApiController::class, 'updateRoom']);
+    Route::match(['put', 'patch'], '/rooms/{id}', [HotelApiController::class, 'updateRoom']);
     Route::delete('/rooms/{id}', [HotelApiController::class, 'deleteRoom']);
     Route::get('/roomTypes', [HotelApiController::class, 'roomTypes']);
     Route::post('/roomTypes', [HotelApiController::class, 'createRoomType']);
-    Route::patch('/roomTypes/{id}', [HotelApiController::class, 'updateRoomType']);
+    Route::match(['put', 'patch'], '/roomTypes/{id}', [HotelApiController::class, 'updateRoomType']);
     Route::delete('/roomTypes/{id}', [HotelApiController::class, 'deleteRoomType']);
     Route::get('/guests', [HotelApiController::class, 'guests']);
     Route::post('/guests', [HotelApiController::class, 'createGuest']);
-    Route::patch('/guests/{id}', [HotelApiController::class, 'updateGuest']);
+    Route::match(['put', 'patch'], '/guests/{id}', [HotelApiController::class, 'updateGuest']);
     Route::delete('/guests/{id}', [HotelApiController::class, 'deleteGuest']);
     Route::post('/offers', [HotelApiController::class, 'createOffer']);
-    Route::patch('/offers/{id}', [HotelApiController::class, 'updateOffer']);
+    Route::match(['put', 'patch'], '/offers/{id}', [HotelApiController::class, 'updateOffer']);
     Route::delete('/offers/{id}', [HotelApiController::class, 'deleteOffer']);
     Route::post('/uploads/image', [HotelApiController::class, 'uploadImage']);
 
 });
 
-Route::middleware('jwt')->group(function () {
+Route::middleware(['jwt', 'role:admin'])->group(function () {
     Route::get('/programs', [ProgramApiController::class, 'index']);
     Route::post('/programs', [ProgramApiController::class, 'store']);
-    Route::put('/programs/{program}', [ProgramApiController::class, 'update']);
+    Route::match(['put', 'patch'], '/programs/{program}', [ProgramApiController::class, 'update']);
     Route::delete('/programs/{program}', [ProgramApiController::class, 'destroy']);
 });
