@@ -1,3 +1,5 @@
+import { beginLoading, navigateWithLoading } from './navigation.js'
+
 export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api')
     .replace(/\/+$/, '')
 
@@ -26,13 +28,18 @@ export const apiFetch = async (url, options = {}) => {
         headers.set('Authorization', `Bearer ${token}`)
     }
 
-    const response = await fetch(url, { ...options, headers })
-    if (response.status === 401 && headers.has('Authorization') && !authEndpoint) {
-        clearSession()
-        if (window.location.pathname !== '/login') {
-            window.location.assign('/login#login')
+    const finishLoading = beginLoading()
+    try {
+        const response = await fetch(url, { ...options, headers })
+        if (response.status === 401 && headers.has('Authorization') && !authEndpoint) {
+            clearSession()
+            if (window.location.pathname !== '/login') {
+                navigateWithLoading('/login#login', { replace: true })
+            }
         }
-    }
 
-    return response
+        return response
+    } finally {
+        finishLoading()
+    }
 }

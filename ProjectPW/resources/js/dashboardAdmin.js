@@ -1,4 +1,5 @@
 import { API_BASE_URL, apiFetch } from './api.js';
+import { navigateWithLoading } from './navigation.js';
 const resolveImagePath = (imagePath) => typeof imagePath === 'string'
     ? imagePath
         .replace(/^(?:\.\/|\/)?Assets\//i, '/assets/')
@@ -129,6 +130,8 @@ const STATUS_BADGE_STYLES = {
     'checked-out': 'bg-mist text-ink/60',
     cancelled: 'bg-clay/15 text-clay',
     overdue: 'bg-clay/15 text-clay',
+    available: 'bg-lake/20 text-forest',
+    occupied: 'bg-forest text-white',
     active: 'bg-lake/20 text-forest',
     inactive: 'bg-mist text-ink/60',
     maintenance: 'bg-clay/15 text-clay',
@@ -309,8 +312,8 @@ const getRoomStay = (room) => {
         const pendingBooking = state.bookings.find((item) =>
             item.roomId === room.id && item.status === 'pending' && item.checkOut >= today
         )
-        if (pendingBooking && room.status !== 'maintenance') return { status: 'pending', booking: pendingBooking }
-        return { status: room.status === 'maintenance' ? 'maintenance' : 'available', booking: null }
+        if (pendingBooking && room.status === 'available') return { status: 'pending', booking: pendingBooking }
+        return { status: room.status, booking: null }
     }
 
     if (booking.status === 'checked-in') return { status: 'occupied', booking }
@@ -350,7 +353,7 @@ const renderRoomInventory = () => {
             <td class="px-5 py-3 font-medium text-ink">Room ${escapeHtml(room.roomNumber)}</td>
             <td class="px-5 py-3 text-ink/70">${escapeHtml(room.type)}</td>
             <td class="px-5 py-3 text-ink/70">${escapeHtml(room.floor)}</td>
-            <td class="px-5 py-3">${renderStatusBadge(room.status === 'maintenance' ? 'maintenance' : 'available')}</td>
+            <td class="px-5 py-3">${renderStatusBadge(room.status)}</td>
             <td class="px-5 py-3 text-right"><div class="inline-flex gap-2">
                 <button type="button" class="room-edit-btn rounded-full border border-forest/20 px-3 py-1 text-xs font-semibold text-forest hover:bg-mist" data-room-id="${escapeHtml(room.id)}">Edit</button>
                 <button type="button" class="room-delete-btn rounded-full border border-clay/30 px-3 py-1 text-xs font-semibold text-clay hover:bg-clay/10" data-room-id="${escapeHtml(room.id)}">Delete</button>
@@ -527,6 +530,9 @@ const openBookingModal = (bookingId) => {
     document.querySelector('#modal-total').textContent = formatCurrency(booking.totalAmount)
     document.querySelector('#modal-requests').textContent = booking.requests || 'None'
     document.querySelector('#modal-status-select').value = booking.status
+    document.querySelector('#modal-payment-status').value = booking.paymentStatus || 'unpaid'
+    document.querySelector('#modal-payment-method').value = booking.paymentMethod || ''
+    document.querySelector('#modal-payment-method').disabled = booking.paymentStatus !== 'paid'
     const roomSelect = document.querySelector('#modal-room-select')
     const compatibleRooms = state.rooms.filter((room) =>
         room.roomTypeId === booking.roomTypeId &&
@@ -729,8 +735,14 @@ const handleModalSave = async () => {
     if (!booking) return
     const newStatus = document.querySelector('#modal-status-select').value
     const roomId = document.querySelector('#modal-room-select').value || null
+    const paymentStatus = document.querySelector('#modal-payment-status').value
+    const paymentMethod = document.querySelector('#modal-payment-method').value || null
     if (['confirmed', 'checked-in'].includes(newStatus) && !roomId) {
         alert('Assign a physical room before confirming or checking the guest in.')
+        return
+    }
+    if (paymentStatus === 'paid' && !paymentMethod) {
+        alert('Choose cash or bank transfer before recording a payment.')
         return
     }
     const selectedOfferId = document.querySelector('#modal-offer-select').value
@@ -741,6 +753,8 @@ const handleModalSave = async () => {
             status: newStatus,
             roomId,
             offerId: selectedOffer?.id || null,
+            paymentStatus,
+            paymentMethod: paymentStatus === 'paid' ? paymentMethod : null,
         })
         await init()
         closeBookingModal()
@@ -812,7 +826,7 @@ const init = async () => {
 
     const token = sessionStorage.getItem('adminToken')
     if (!token) {
-        window.location.replace('/login#login')
+        navigateWithLoading('/login#login', { replace: true })
         return
     }
 
@@ -822,7 +836,7 @@ const init = async () => {
         })
         if (!response.ok) {
             sessionStorage.removeItem('adminToken')
-            window.location.replace('/login#login')
+            navigateWithLoading('/login#login', { replace: true })
             return
         }
         const admin = await response.json()
@@ -941,6 +955,11 @@ const init = async () => {
     document.querySelector('#modal-offer-select').addEventListener('change', () => {
         const booking = state.bookings.find((item) => item.id === activeBookingId)
         if (booking) updateBookingOfferPreview(booking)
+    })
+    document.querySelector('#modal-payment-status').addEventListener('change', (event) => {
+        const method = document.querySelector('#modal-payment-method')
+        method.disabled = event.target.value !== 'paid'
+        if (method.disabled) method.value = ''
     })
     document.querySelector('#room-details-close').addEventListener('click', () => document.querySelector('#room-details-modal').close())
     document.querySelectorAll('.room-section-tab').forEach((tab) => {
@@ -1288,7 +1307,7 @@ const init = async () => {
             console.error('Administrator logout request failed:', error)
         } finally {
             sessionStorage.removeItem('adminToken')
-            window.location.replace('/login#login')
+            navigateWithLoading('/login#login', { replace: true })
         }
     })
 }

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Mail\BookingNotification;
 use App\Models\Booking;
 use App\Models\JwtToken;
 use App\Models\Offer;
@@ -11,6 +12,7 @@ use App\Models\User;
 use App\Services\JwtService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -204,7 +206,9 @@ class HotelApiTest extends TestCase
 
     public function test_guest_can_create_a_pending_booking_with_source_compatible_shape(): void
     {
+        Mail::fake();
         $type = $this->roomType();
+        $this->availableRoom($type, 'R-100');
         $guest = User::query()->create([
             'source_id' => 'G-100',
             'role' => 'guest',
@@ -236,6 +240,237 @@ class HotelApiTest extends TestCase
             'status' => 'pending',
             'room_id' => null,
         ]);
+        Mail::assertSent(BookingNotification::class);
+    }
+
+    public function test_guest_booking_requires_an_available_room_for_the_requested_dates(): void
+    {
+        $type = $this->roomType();
+        $guest = $this->guest('G-AVAIL', 'availability@example.test');
+        $token = $this->jwtToken($guest);
+        $checkIn = now('UTC')->addDays(5)->toDateString();
+        $checkOut = now('UTC')->addDays(7)->toDateString();
+
+        $this->withToken($token)->postJson('/api/auth/guest-bookings', [
+            'roomTypeId' => $type->source_id,
+            'checkIn' => $checkIn,
+            'checkOut' => $checkOut,
+            'guests' => 2,
+        ])->assertStatus(409)
+            ->assertJsonPath('message', 'No rooms of this type are available for the selected dates.');
+
+        $room = $this->availableRoom($type, 'R-AVAIL');
+        $otherGuest = $this->guest('G-OTHER', 'other@example.test');
+        Booking::query()->create([
+            'source_id' => 'B-OVERLAP',
+            'guest_profile_id' => $otherGuest->guestProfile->id,
+            'room_type_id' => $type->id,
+            'room_id' => $room->id,
+            'check_in' => $checkIn,
+            'check_out' => $checkOut,
+            'guests' => 2,
+            'status' => 'confirmed',
+            'base_amount' => 360,
+            'total_amount' => 360,
+        ]);
+
+        $this->withToken($token)->postJson('/api/auth/guest-bookings', [
+            'roomTypeId' => $type->source_id,
+            'checkIn' => $checkIn,
+            'checkOut' => $checkOut,
+            'guests' => 2,
+        ])->assertStatus(409);
+
+        $this->assertDatabaseMissing('bookings', [
+            'guest_profile_id' => $guest->guestProfile->id,
+            'check_in' => $checkIn,
+        ]);
+    }
+
+    public function test_guest_can_edit_pending_booking_and_cancel_a_future_booking(): void
+    {
+        Mail::fake();
+        $type = $this->roomType();
+        $otherType = RoomType::query()->create([
+            'source_id' => 'RT-02',
+            'name' => 'Garden Room',
+            'rate_per_night' => 200,
+            'capacity' => 3,
+        ]);
+        $this->availableRoom($type, 'R-101');
+        $this->availableRoom($otherType, 'R-102');
+        $guest = $this->guest('G-EDIT', 'edit@example.test');
+        $token = $this->jwtToken($guest);
+        $checkIn = now('UTC')->addDays(5)->toDateString();
+        $checkOut = now('UTC')->addDays(7)->toDateString();
+        Booking::query()->create([
+            'source_id' => 'B-EDIT',
+            'guest_profile_id' => $guest->guestProfile->id,
+            'room_type_id' => $type->id,
+            'check_in' => $checkIn,
+            'check_out' => $checkOut,
+            'guests' => 2,
+            'status' => 'pending',
+            'base_amount' => 360,
+            'total_amount' => 360,
+            'payment_status' => 'paid',
+            'payment_method' => 'cash',
+            'paid_at' => now('UTC'),
+        ]);
+
+        $newCheckIn = now('UTC')->addDays(8)->toDateString();
+        $newCheckOut = now('UTC')->addDays(11)->toDateString();
+        $this->withToken($token)->patchJson('/api/auth/guest-bookings/B-EDIT', [
+            'roomTypeId' => $otherType->source_id,
+            'checkIn' => $newCheckIn,
+            'checkOut' => $newCheckOut,
+            'guests' => 3,
+        ])->assertOk()
+            ->assertJsonPath('booking.roomTypeId', $otherType->source_id)
+            ->assertJsonPath('booking.totalAmount', 600)
+            ->assertJsonPath('booking.paymentStatus', 'unpaid')
+            ->assertJsonPath('booking.paymentMethod', null);
+
+        $this->withToken($token)->deleteJson('/api/auth/guest-bookings/B-EDIT')
+            ->assertOk()
+            ->assertJsonPath('booking.status', 'cancelled');
+
+        $this->assertDatabaseHas('bookings', [
+            'source_id' => 'B-EDIT',
+            'status' => 'cancelled',
+            'check_in' => $newCheckIn,
+            'check_out' => $newCheckOut,
+        ]);
+
+        $confirmedRoom = $this->availableRoom($type, 'R-CONF');
+        Booking::query()->create([
+            'source_id' => 'B-CONF',
+            'guest_profile_id' => $guest->guestProfile->id,
+            'room_type_id' => $type->id,
+            'room_id' => $confirmedRoom->id,
+            'check_in' => now('UTC')->addDays(14)->toDateString(),
+            'check_out' => now('UTC')->addDays(16)->toDateString(),
+            'guests' => 2,
+            'status' => 'confirmed',
+            'base_amount' => 360,
+            'total_amount' => 360,
+        ]);
+        $this->withToken($token)->patchJson('/api/auth/guest-bookings/B-CONF', [
+            'roomTypeId' => $type->source_id,
+            'checkIn' => now('UTC')->addDays(15)->toDateString(),
+            'checkOut' => now('UTC')->addDays(17)->toDateString(),
+            'guests' => 2,
+        ])->assertStatus(409);
+        $this->withToken($token)->deleteJson('/api/auth/guest-bookings/B-CONF')
+            ->assertOk()
+            ->assertJsonPath('booking.status', 'cancelled');
+
+        Mail::assertSent(BookingNotification::class, 3);
+    }
+
+    public function test_guest_cannot_edit_another_guests_booking(): void
+    {
+        $guest = $this->guest('G-OWNER', 'owner@example.test');
+        $otherGuest = $this->guest('G-NOT-OWNER', 'not-owner@example.test');
+        $type = $this->roomType();
+        Booking::query()->create([
+            'source_id' => 'B-PRIVATE',
+            'guest_profile_id' => $otherGuest->guestProfile->id,
+            'room_type_id' => $type->id,
+            'check_in' => now('UTC')->addDays(5)->toDateString(),
+            'check_out' => now('UTC')->addDays(7)->toDateString(),
+            'guests' => 2,
+            'status' => 'pending',
+            'base_amount' => 360,
+            'total_amount' => 360,
+        ]);
+
+        $this->withToken($this->jwtToken($guest))
+            ->deleteJson('/api/auth/guest-bookings/B-PRIVATE')
+            ->assertNotFound();
+
+        $this->assertDatabaseHas('bookings', ['source_id' => 'B-PRIVATE', 'status' => 'pending']);
+    }
+
+    public function test_guest_can_revise_or_cancel_a_pending_request_after_its_original_check_in_date(): void
+    {
+        Mail::fake();
+        $type = $this->roomType();
+        $this->availableRoom($type, 'R-PAST-PENDING');
+        $guest = $this->guest('G-PAST-PENDING', 'past-pending@example.test');
+        $token = $this->jwtToken($guest);
+        $pastCheckIn = now('UTC')->subDays(3)->toDateString();
+        $pastCheckOut = now('UTC')->subDays(1)->toDateString();
+
+        Booking::query()->create([
+            'source_id' => 'B-PAST-EDIT',
+            'guest_profile_id' => $guest->guestProfile->id,
+            'room_type_id' => $type->id,
+            'check_in' => $pastCheckIn,
+            'check_out' => $pastCheckOut,
+            'guests' => 2,
+            'status' => 'pending',
+            'base_amount' => 360,
+            'total_amount' => 360,
+        ]);
+        Booking::query()->create([
+            'source_id' => 'B-PAST-CANCEL',
+            'guest_profile_id' => $guest->guestProfile->id,
+            'room_type_id' => $type->id,
+            'check_in' => $pastCheckIn,
+            'check_out' => $pastCheckOut,
+            'guests' => 2,
+            'status' => 'pending',
+            'base_amount' => 360,
+            'total_amount' => 360,
+        ]);
+
+        $this->withToken($token)->patchJson('/api/auth/guest-bookings/B-PAST-EDIT', [
+            'roomTypeId' => $type->source_id,
+            'checkIn' => now('UTC')->addDays(5)->toDateString(),
+            'checkOut' => now('UTC')->addDays(7)->toDateString(),
+            'guests' => 2,
+        ])->assertOk()
+            ->assertJsonPath('booking.status', 'pending');
+
+        $this->withToken($token)->deleteJson('/api/auth/guest-bookings/B-PAST-CANCEL')
+            ->assertOk()
+            ->assertJsonPath('booking.status', 'cancelled');
+    }
+
+    public function test_admin_can_record_an_offline_payment_and_send_a_local_mail_notice(): void
+    {
+        Mail::fake();
+        $guest = $this->guest('G-PAY', 'payment@example.test');
+        $type = $this->roomType();
+        $room = $this->availableRoom($type, 'R-PAY');
+        $booking = Booking::query()->create([
+            'source_id' => 'B-PAY',
+            'guest_profile_id' => $guest->guestProfile->id,
+            'room_type_id' => $type->id,
+            'room_id' => $room->id,
+            'check_in' => now('UTC')->addDays(5)->toDateString(),
+            'check_out' => now('UTC')->addDays(7)->toDateString(),
+            'guests' => 2,
+            'status' => 'confirmed',
+            'base_amount' => 360,
+            'total_amount' => 360,
+        ]);
+        $adminToken = $this->jwtToken($this->admin());
+
+        $this->withToken($adminToken)->patchJson('/api/bookings/B-PAY', [
+            'paymentStatus' => 'paid',
+            'paymentMethod' => 'bank_transfer',
+        ])->assertOk()
+            ->assertJsonPath('paymentStatus', 'paid')
+            ->assertJsonPath('paymentMethod', 'bank_transfer');
+
+        $this->assertDatabaseHas('bookings', [
+            'id' => $booking->id,
+            'payment_status' => 'paid',
+            'payment_method' => 'bank_transfer',
+        ]);
+        Mail::assertSent(BookingNotification::class);
     }
 
     public function test_password_reset_revokes_every_token_for_the_account(): void
@@ -499,6 +734,36 @@ class HotelApiTest extends TestCase
         $admin->adminProfile()->create(['admin_number' => 'ADM-001']);
 
         return $admin;
+    }
+
+    private function guest(string $sourceId, string $email): User
+    {
+        $guest = User::query()->create([
+            'source_id' => $sourceId,
+            'role' => 'guest',
+            'name' => 'Test Guest',
+            'email' => $email,
+            'password' => Hash::make('Password1'),
+            'password_scheme' => 'laravel',
+        ]);
+        $guest->guestProfile()->create([
+            'guest_number' => $sourceId,
+            'country' => 'Indonesia',
+            'phone' => '+628123456789',
+        ]);
+
+        return $guest;
+    }
+
+    private function availableRoom(RoomType $type, string $sourceId): Room
+    {
+        return Room::query()->create([
+            'source_id' => $sourceId,
+            'room_number' => substr($sourceId, -3),
+            'room_type_id' => $type->id,
+            'floor' => 1,
+            'status' => 'available',
+        ]);
     }
 
     private function jwtToken(User $user): string

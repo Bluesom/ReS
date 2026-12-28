@@ -68,7 +68,7 @@
 			<section class="py-12 sm:py-16">
 				<div class="container mx-auto grid w-[min(90%,1120px)] gap-10 lg:grid-cols-[0.55fr_1.45fr] lg:gap-14">
 					<aside>
-						<div class="flex gap-2 overflow-x-auto lg:flex-col lg:overflow-visible" role="tablist" aria-label="Profile sections" aria-orientation="vertical">
+						<div class="profile-tabs" role="tablist" aria-label="Profile sections" aria-orientation="horizontal">
 							<button class="profile-tab" type="button" role="tab" id="tab-info" aria-controls="panel-info" aria-selected="true" data-tab="info"><i class="fa-regular fa-user w-5" aria-hidden="true"></i><span>Personal info</span></button>
 							<button class="profile-tab" type="button" role="tab" id="tab-bookings" aria-controls="panel-bookings" aria-selected="false" data-tab="bookings" tabindex="-1"><i class="fa-regular fa-calendar-check w-5" aria-hidden="true"></i><span>My bookings</span></button>
 							<button class="profile-tab" type="button" role="tab" id="tab-security" aria-controls="panel-security" aria-selected="false" data-tab="security" tabindex="-1"><i class="fa-solid fa-lock w-5" aria-hidden="true"></i><span>Security</span></button>
@@ -98,6 +98,10 @@
 								<h2 class="font-display text-3xl font-semibold text-forest">My bookings</h2>
 								<a class="text-sm font-semibold text-clay underline decoration-clay underline-offset-4 transition hover:text-forest" href="{{ url('/book') }}">New request</a>
 							</div>
+							<p class="mb-5 rounded-sm border border-forest/10 bg-mist p-4 text-sm leading-6 text-ink/70">
+								Payment is made offline at the hotel; no online payment is collected here.
+								You can edit pending requests and cancel them at any time. Confirmed bookings can be cancelled before check-in.
+							</p>
 							<ul class="grid gap-4" id="bookings-list"></ul>
 							<p class="hidden rounded-sm border border-forest/10 bg-mist p-6 text-center text-sm text-ink/70" id="bookings-empty">No booking records are linked to this account yet.</p>
 						</div>
@@ -123,6 +127,38 @@
 				</div>
 			</section>
 		</main>
+
+		<dialog class="profile-dialog w-[min(92vw,36rem)] rounded-md bg-white p-0 shadow-2xl backdrop:bg-ink/60" id="booking-edit-dialog" aria-labelledby="booking-edit-title">
+			<form class="grid gap-5 p-6 sm:p-8" id="booking-edit-form">
+				<div>
+					<p class="mb-2 text-xs font-bold uppercase tracking-[0.16em] text-clay">Pending request</p>
+					<h2 class="font-display text-2xl font-semibold text-forest" id="booking-edit-title">Edit booking request</h2>
+				</div>
+				<div class="grid gap-4 sm:grid-cols-2">
+					<div class="grid gap-2">
+						<label class="text-sm font-semibold text-ink" for="booking-edit-check-in">Check-in</label>
+						<input class="min-h-12 rounded-sm border border-forest/20 bg-paper px-4 text-ink" id="booking-edit-check-in" name="checkIn" type="date" required>
+					</div>
+					<div class="grid gap-2">
+						<label class="text-sm font-semibold text-ink" for="booking-edit-check-out">Check-out</label>
+						<input class="min-h-12 rounded-sm border border-forest/20 bg-paper px-4 text-ink" id="booking-edit-check-out" name="checkOut" type="date" required>
+					</div>
+					<div class="grid gap-2">
+						<label class="text-sm font-semibold text-ink" for="booking-edit-guests">Guests</label>
+						<input class="min-h-12 rounded-sm border border-forest/20 bg-paper px-4 text-ink" id="booking-edit-guests" name="guests" type="number" min="1" max="20" required>
+					</div>
+					<div class="grid gap-2">
+						<label class="text-sm font-semibold text-ink" for="booking-edit-room-type">Room type</label>
+						<select class="min-h-12 rounded-sm border border-forest/20 bg-paper px-4 text-ink" id="booking-edit-room-type" name="roomTypeId" required></select>
+					</div>
+				</div>
+				<p class="hidden rounded-sm border border-clay/30 bg-clay/10 p-4 text-sm leading-6 text-clay" id="booking-edit-status" role="status" aria-live="polite"></p>
+				<div class="flex flex-wrap justify-end gap-3 border-t border-forest/10 pt-5">
+					<button class="rounded-full border border-forest/20 px-5 py-2.5 text-sm font-semibold text-ink transition hover:bg-mist" type="button" id="booking-edit-cancel">Close</button>
+					<button class="rounded-full bg-forest px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-clay" type="submit" id="booking-edit-save">Save request</button>
+				</div>
+			</form>
+		</dialog>
 
 		<!-- Edit profile details -->
         <dialog class="profile-dialog w-[min(92vw,36rem)] rounded-md bg-white p-0 shadow-2xl backdrop:bg-ink/60" id="profile-edit-dialog" aria-labelledby="profile-edit-title">

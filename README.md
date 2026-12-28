@@ -7,10 +7,12 @@ frontend assets.
 ## Features
 
 - Browse hotel information, room types, and offers.
-- Register, sign in, manage a guest profile, and request bookings.
+- Show a loading transition during internal navigation and longer API requests.
+- Register, sign in, manage a guest profile, check room availability, and request bookings.
+- Edit pending booking requests or cancel eligible future bookings.
 - Authenticate API requests with signed JWT bearer tokens (two-hour expiry, with server-side logout and revocation).
 - Manage the sample Programs API with JWT-protected CRUD endpoints.
-- Administer rooms, room types, guests, bookings, and offers.
+- Administer rooms, room types, guests, bookings, offers, and offline payment status.
 - Import the bundled legacy sample data into the Laravel database.
 
 ## Requirements
@@ -33,10 +35,10 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 php artisan key:generate
 ```
 
-Start MySQL and create the database configured in `.env.example` (`laravel`):
+Start MySQL and create the database configured in `.env.example` (`ReS`):
 
 ```sql
-CREATE DATABASE laravel CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE DATABASE ReS CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 ```
 
 Update `.env` if your MySQL host, database name, username, or password differs
@@ -58,8 +60,8 @@ In the second:
 php artisan serve
 ```
 
-Open the URL printed by Artisan, usually <http://127.0.0.1:8000>. For a
-production-style frontend build, use `npm run build` instead of `npm run dev`.
+Open <http://localhost:8000> so the page hostname matches the local API URL.
+For a production-style frontend build, use `npm run build` instead of `npm run dev`.
 
 ## Tests and CI
 
@@ -86,6 +88,18 @@ again safely; it does not overwrite existing records with matching source IDs.
 
 The local demo admin is `admin@example.com` / `Admin123!`. Demo credentials are
 for local development only and must never be used in production.
+
+Guest booking requests require an available physical room of the chosen type
+for the requested dates. Pending requests do not reserve rooms; an administrator
+must assign a room and confirm a booking. Guests can edit pending requests and
+cancel pending bookings at any time, or confirmed bookings before check-in. Administrators can
+record offline payments as cash or bank transfer; the app does not process
+card payments. Editing a pending request resets any recorded payment to unpaid
+so the hotel can reconcile it. Booking notification emails use Laravel's `log`
+mailer locally and are written to the application log rather than delivered.
+
+The bundled sample contains a room marked `occupied`. Add or mark a room
+`available` in the admin dashboard before testing guest availability requests.
 
 ## Team notes
 

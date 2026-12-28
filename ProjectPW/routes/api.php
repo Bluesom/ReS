@@ -22,6 +22,8 @@ Route::middleware(['jwt', 'role:guest'])->group(function () {
     Route::get('/auth/guest-profile', [HotelApiController::class, 'guestProfile']);
     Route::match(['put', 'patch'], '/auth/guest-profile', [HotelApiController::class, 'updateGuestProfile']);
     Route::post('/auth/guest-bookings', [HotelApiController::class, 'guestBookings']);
+    Route::patch('/auth/guest-bookings/{id}', [HotelApiController::class, 'updateGuestBooking']);
+    Route::delete('/auth/guest-bookings/{id}', [HotelApiController::class, 'cancelGuestBooking']);
     Route::post('/auth/logout', [HotelApiController::class, 'logout']);
 });
 

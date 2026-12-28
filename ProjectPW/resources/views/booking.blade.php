@@ -97,7 +97,10 @@
 							</button>
 							<p class="hidden rounded-sm border border-lake/30 bg-mist p-4 text-sm leading-6 text-forest sm:col-span-2" id="booking-form-status" role="status" aria-live="polite"></p>
 						</form>
-						<p class="mt-5 text-xs leading-5 text-ink/55">Your request is saved as pending for hotel review. It is not confirmed until the hotel approves it.</p>
+						<p class="mt-5 rounded-sm border border-forest/10 bg-mist p-4 text-sm leading-6 text-ink/70">
+							Your request is saved as pending and is not confirmed until the hotel approves it.
+							Payment is made offline at the hotel; this site does not collect online payments.
+						</p>
 					</div>
 				</div>
 			</section>

@@ -599,6 +599,20 @@
                     <option value="cancelled">Cancelled</option>
                 </select>
             </div>
+            <div class="mt-5">
+                <label class="mb-2 block text-xs font-semibold uppercase tracking-wide text-ink/50" for="modal-payment-status">Offline payment</label>
+                <select id="modal-payment-status" class="w-full rounded-sm border border-forest/20 bg-paper px-3 py-2 text-sm outline-none focus:border-lake focus:ring-2 focus:ring-lake/20">
+                    <option value="unpaid">Unpaid</option>
+                    <option value="paid">Paid</option>
+                </select>
+                <label class="mb-2 mt-3 block text-xs font-semibold uppercase tracking-wide text-ink/50" for="modal-payment-method">Payment method</label>
+                <select id="modal-payment-method" class="w-full rounded-sm border border-forest/20 bg-paper px-3 py-2 text-sm outline-none focus:border-lake focus:ring-2 focus:ring-lake/20">
+                    <option value="">Choose method</option>
+                    <option value="cash">Cash</option>
+                    <option value="bank_transfer">Bank transfer</option>
+                </select>
+                <p class="mt-2 text-xs text-ink/55">Record only payments received offline. No card details are collected.</p>
+            </div>
 
             <div class="mt-6 flex justify-end gap-3">
                 <button id="modal-cancel" type="button" class="rounded-full border border-forest/20 px-4 py-2 text-sm font-semibold text-ink transition hover:bg-mist">

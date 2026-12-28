@@ -11,6 +11,7 @@ class Booking extends Model
         'source_id', 'guest_profile_id', 'room_type_id', 'room_id',
         'check_in', 'check_out', 'guests', 'status', 'total_amount',
         'base_amount', 'applied_offer', 'offer_discount_amount', 'requests',
+        'payment_status', 'payment_method', 'paid_at',
     ];
 
     protected $casts = [
@@ -21,6 +22,7 @@ class Booking extends Model
         'base_amount' => 'float',
         'offer_discount_amount' => 'float',
         'applied_offer' => 'array',
+        'paid_at' => 'datetime',
     ];
 
     public function guestProfile(): BelongsTo

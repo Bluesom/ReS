@@ -1,4 +1,5 @@
 import { API_BASE_URL, apiFetch } from './api.js'
+import { navigateWithLoading } from './navigation.js'
 const resolveImagePath = (imagePath) => typeof imagePath === 'string'
     ? imagePath
         .replace(/^(?:\.\/|\/)?Assets\//i, '/assets/')
@@ -239,45 +240,6 @@ document.querySelectorAll('#Home .hero_title, #Home p').forEach((text) => {
     })
 })
 
-// Keep the booking form honest: validate dates locally without implying a reservation was sent.
-const bookingForm = document.querySelector('#booking-request-form')
-
-if (bookingForm) {
-    const arrivalInput = bookingForm.querySelector('#arrival')
-    const departureInput = bookingForm.querySelector('#departure')
-    const statusMessage = bookingForm.querySelector('#booking-form-status')
-    const toLocalDateString = (date) => {
-        const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
-        return localDate.toISOString().slice(0, 10)
-    }
-
-    arrivalInput.min = toLocalDateString(new Date())
-
-    const updateDepartureMinimum = () => {
-        const minimumDate = arrivalInput.value ? new Date(`${arrivalInput.value}T00:00:00`) : new Date()
-        minimumDate.setDate(minimumDate.getDate() + 1)
-        departureInput.min = toLocalDateString(minimumDate)
-
-        if (departureInput.value && departureInput.value < departureInput.min) {
-            departureInput.value = ''
-        }
-    }
-
-    arrivalInput.addEventListener('change', updateDepartureMinimum)
-    departureInput.addEventListener('change', () => {
-        const isInvalid = arrivalInput.value && departureInput.value <= arrivalInput.value
-        departureInput.setCustomValidity(isInvalid ? 'Choose a departure date after your arrival date.' : '')
-    })
-
-    bookingForm.addEventListener('submit', (event) => {
-        event.preventDefault()
-        statusMessage.textContent = 'Your dates are selected. This demo does not send reservation requests. Please email hello@example.com to confirm availability.'
-        statusMessage.classList.remove('hidden')
-    })
-
-    updateDepartureMinimum()
-}
-
 // Keep the static authentication demo from submitting credentials.
 document.querySelectorAll('.auth-form').forEach((form) => {
     form.addEventListener('submit', (event) => {
@@ -338,7 +300,7 @@ document.querySelectorAll('.auth-form').forEach((form) => {
                     sessionStorage.removeItem('guestName')
                     sessionStorage.removeItem('guestEmail')
                     sessionStorage.setItem('adminToken', result.token)
-                    window.location.assign('/admin')
+                    navigateWithLoading('/admin')
                     return
                 }
 
@@ -346,7 +308,7 @@ document.querySelectorAll('.auth-form').forEach((form) => {
                 sessionStorage.setItem('guestToken', result.token)
                 sessionStorage.setItem('guestName', result.account.name)
                 sessionStorage.setItem('guestEmail', result.account.email)
-                window.location.assign('/')
+                navigateWithLoading('/')
             } catch (error) {
                 loginStatus.textContent = error instanceof TypeError
                     ? 'Could not connect to Laravel. Start the app with php artisan serve and make sure its database is running.'
@@ -459,7 +421,7 @@ document.querySelectorAll('.auth-form').forEach((form) => {
 
                 if (!response.ok) throw new Error(result.error || 'Registration failed. Please try again.')
                 sessionStorage.setItem('registrationSuccess', 'Your account was created. You can now log in.')
-                window.location.assign('/login#login')
+                navigateWithLoading('/login#login', { replace: true })
             } catch (error) {
                 const message = error instanceof TypeError
                     ? 'Could not connect to the account service. Make sure the API is running with npm run api.'
@@ -522,7 +484,7 @@ document.querySelectorAll('.auth-form').forEach((form) => {
                 sessionStorage.removeItem('guestToken')
                 sessionStorage.removeItem('guestName')
                 sessionStorage.removeItem('guestEmail')
-                window.location.assign('/login#login')
+                navigateWithLoading('/login#login', { replace: true })
             } catch (error) {
                 const message = error instanceof TypeError
                     ? 'Could not connect to the account service. Make sure the API is running with npm run api.'
@@ -573,7 +535,7 @@ document.querySelectorAll('.auth-form').forEach((form) => {
         })
 
         if (!guestToken) {
-            window.location.assign('/login#login')
+            navigateWithLoading('/login#login', { replace: true })
         } else {
             apiFetch(`${API_BASE_URL}/auth/guest-session`, {
                 headers: { Authorization: `Bearer ${guestToken}` },
@@ -583,7 +545,7 @@ document.querySelectorAll('.auth-form').forEach((form) => {
                         sessionStorage.removeItem('guestToken')
                         sessionStorage.removeItem('guestName')
                         sessionStorage.removeItem('guestEmail')
-                        window.location.assign('/login#login')
+                        navigateWithLoading('/login#login', { replace: true })
                         return null
                     }
                     if (!response.ok) throw new Error('Could not verify your guest account. Please try again.')
@@ -687,10 +649,10 @@ document.querySelectorAll('.auth-form').forEach((form) => {
                                 sessionStorage.removeItem('guestToken')
                                 sessionStorage.removeItem('guestName')
                                 sessionStorage.removeItem('guestEmail')
-                                window.location.assign('/login#login')
+                                navigateWithLoading('/login#login', { replace: true })
                                 return
                             }
-                            if (!response.ok) throw new Error(result.error || 'Could not save your request.')
+                            if (!response.ok) throw new Error(result.error || result.message || 'Could not save your request.')
                             showBookingStatus(`${result.message} Booking reference: ${result.booking.id}.`)
                             bookingRequestForm.reset()
                             arrivalInput.min = today
@@ -782,11 +744,19 @@ if (document.querySelector('#profile-edit-form')) {
 
         // Accessible profile tabs.
         const tabs = [...document.querySelectorAll('.profile-tab')]
+        const tabList = tabs[0]?.parentElement
         const panels = {
             info: $('#panel-info'),
             bookings: $('#panel-bookings'),
             security: $('#panel-security'),
         }
+
+        const desktopTabLayout = window.matchMedia('(min-width: 1024px)')
+        const updateTabOrientation = () => {
+            tabList?.setAttribute('aria-orientation', desktopTabLayout.matches ? 'vertical' : 'horizontal')
+        }
+        updateTabOrientation()
+        desktopTabLayout.addEventListener('change', updateTabOrientation)
 
         const selectTab = (name, moveFocus = false) => {
             tabs.forEach((tab) => {
@@ -874,7 +844,7 @@ if (document.querySelector('#profile-edit-form')) {
                     sessionStorage.removeItem('guestToken')
                     sessionStorage.removeItem('guestName')
                     sessionStorage.removeItem('guestEmail')
-                    window.location.assign('/login#login')
+                    navigateWithLoading('/login#login', { replace: true })
                     return
                 }
                 const result = await response.json()
@@ -925,6 +895,22 @@ if (document.querySelector('#profile-edit-form')) {
             list.innerHTML = sorted
                 .map((booking) => {
                     const nights = nightsBetween(booking.checkIn, booking.checkOut)
+                    const bookingStatus = String(booking.status || '').trim().toLowerCase()
+                    const canEdit = bookingStatus === 'pending'
+                    const canCancel = bookingStatus === 'pending' ||
+                        (bookingStatus === 'confirmed' && booking.checkIn > todayIso())
+                    const paymentMethod = booking.paymentMethod === 'bank_transfer' ? 'Bank transfer' : 'Cash'
+                    const changeNote = canEdit
+                        ? ''
+                        : bookingStatus === 'confirmed' && canCancel
+                            ? 'Confirmed bookings can be cancelled before check-in, but not edited.'
+                            : booking.checkIn <= todayIso()
+                                ? 'Changes are unavailable after check-in day.'
+                                : `Changes are unavailable for ${statusLabel(booking.status).toLowerCase()} bookings.`
+                    const actions = [
+                        canEdit ? `<button type="button" class="booking-edit-btn min-h-11 flex-1 rounded-full border border-forest/20 px-4 py-2 text-xs font-semibold text-forest hover:bg-mist sm:flex-none" data-booking-id="${escapeHtml(booking.id)}">Edit request</button>` : '',
+                        canCancel ? `<button type="button" class="booking-cancel-btn min-h-11 flex-1 rounded-full border border-clay/40 px-4 py-2 text-xs font-semibold text-clay hover:bg-clay/10 sm:flex-none" data-booking-id="${escapeHtml(booking.id)}">Cancel booking</button>` : '',
+                    ].filter(Boolean).join('')
                     return `
                     <li class="flex flex-col gap-4 rounded-md border border-forest/10 bg-white p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
                         <div>
@@ -934,18 +920,134 @@ if (document.querySelector('#profile-edit-form')) {
                             </div>
                             <p class="text-sm text-ink/70"><i class="fa-regular fa-calendar mr-2 text-clay" aria-hidden="true"></i>${fmt(booking.checkIn)} → ${fmt(booking.checkOut)} · ${nights} night${nights === 1 ? '' : 's'}</p>
                             <p class="mt-1 text-xs text-ink/55">${escapeHtml(booking.id)} · ${booking.guests} guest${booking.guests === 1 ? '' : 's'}</p>
+                            <p class="mt-1 text-xs text-ink/55">$${Number(booking.totalAmount).toLocaleString()} · Payment: ${booking.paymentStatus === 'paid' ? `Paid (${paymentMethod})` : 'Unpaid'}</p>
+                            ${changeNote ? `<p class="mt-2 text-xs leading-5 text-ink/55">${escapeHtml(changeNote)}</p>` : ''}
                         </div>
+                        ${actions ? `<div class="flex w-full flex-wrap gap-2 sm:w-auto">${actions}</div>` : ''}
                     </li>`
                 })
                 .join('')
         }
+
+        const bookingEditDialog = $('#booking-edit-dialog')
+        const bookingEditForm = $('#booking-edit-form')
+        const bookingEditStatus = $('#booking-edit-status')
+        let editingBookingId = null
+
+        const showBookingEditError = (message) => {
+            bookingEditStatus.textContent = message
+            bookingEditStatus.classList.remove('hidden')
+        }
+
+        const openBookingEditor = async (booking) => {
+            bookingEditStatus.classList.add('hidden')
+            editingBookingId = booking.id
+            $('#booking-edit-save').disabled = true
+            const roomTypeSelect = bookingEditForm.elements.namedItem('roomTypeId')
+            roomTypeSelect.replaceChildren(new Option('Loading room types…', ''))
+            bookingEditDialog.showModal()
+
+            try {
+                const response = await apiFetch(`${API_BASE_URL}/metadata/room-types`)
+                const roomTypes = await response.json()
+                if (!response.ok) throw new Error(roomTypes.error || roomTypes.message || 'Could not load room types.')
+                roomTypeSelect.replaceChildren(...roomTypes.map((roomType) =>
+                    new Option(`${roomType.name} — $${Number(roomType.ratePerNight).toLocaleString()} per night`, roomType.id)
+                ))
+                roomTypeSelect.value = booking.roomTypeId
+                const checkInInput = bookingEditForm.elements.namedItem('checkIn')
+                checkInInput.min = todayIso()
+                checkInInput.value = booking.checkIn
+                bookingEditForm.elements.namedItem('checkOut').value = booking.checkOut
+                const checkOutMinimum = new Date(`${booking.checkIn}T00:00:00Z`)
+                checkOutMinimum.setUTCDate(checkOutMinimum.getUTCDate() + 1)
+                bookingEditForm.elements.namedItem('checkOut').min = checkOutMinimum.toISOString().slice(0, 10)
+                bookingEditForm.elements.namedItem('guests').value = booking.guests
+                $('#booking-edit-save').disabled = false
+            } catch (error) {
+                showBookingEditError(error instanceof TypeError
+                    ? 'Could not connect to the booking service. Try again.'
+                    : error.message)
+            }
+        }
+
+        $('#bookings-list').addEventListener('click', async (event) => {
+            const editButton = event.target.closest('.booking-edit-btn')
+            if (editButton) {
+                const booking = bookings.find((item) => item.id === editButton.dataset.bookingId)
+                if (booking) await openBookingEditor(booking)
+                return
+            }
+
+            const cancelButton = event.target.closest('.booking-cancel-btn')
+            if (!cancelButton || !window.confirm('Cancel this future booking?')) return
+            cancelButton.disabled = true
+            try {
+                const response = await apiFetch(`${API_BASE_URL}/auth/guest-bookings/${encodeURIComponent(cancelButton.dataset.bookingId)}`, {
+                    method: 'DELETE',
+                    headers: { Authorization: `Bearer ${sessionStorage.getItem('guestToken') || ''}` },
+                })
+                const result = await response.json()
+                if (response.status === 401) return
+                if (!response.ok) throw new Error(result.error || result.message || 'Could not cancel this booking.')
+                await loadProfile()
+            } catch (error) {
+                showMessage(profileStatus, error instanceof TypeError
+                    ? 'Could not connect to the booking service. Try again.'
+                    : error.message)
+            } finally {
+                cancelButton.disabled = false
+            }
+        })
+
+        $('#booking-edit-cancel').addEventListener('click', () => bookingEditDialog.close())
+        bookingEditForm.elements.namedItem('checkIn').addEventListener('change', (event) => {
+            const checkOutMinimum = new Date(`${event.target.value}T00:00:00Z`)
+            checkOutMinimum.setUTCDate(checkOutMinimum.getUTCDate() + 1)
+            const checkOut = bookingEditForm.elements.namedItem('checkOut')
+            checkOut.min = checkOutMinimum.toISOString().slice(0, 10)
+            if (checkOut.value && checkOut.value < checkOut.min) checkOut.value = ''
+        })
+        bookingEditForm.addEventListener('submit', async (event) => {
+            event.preventDefault()
+            if (!editingBookingId) return
+            const saveButton = $('#booking-edit-save')
+            saveButton.disabled = true
+            bookingEditStatus.classList.add('hidden')
+            try {
+                const response = await apiFetch(`${API_BASE_URL}/auth/guest-bookings/${encodeURIComponent(editingBookingId)}`, {
+                    method: 'PATCH',
+                    headers: {
+                        Authorization: `Bearer ${sessionStorage.getItem('guestToken') || ''}`,
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        checkIn: bookingEditForm.elements.namedItem('checkIn').value,
+                        checkOut: bookingEditForm.elements.namedItem('checkOut').value,
+                        guests: Number(bookingEditForm.elements.namedItem('guests').value),
+                        roomTypeId: bookingEditForm.elements.namedItem('roomTypeId').value,
+                    }),
+                })
+                const result = await response.json()
+                if (response.status === 401) return
+                if (!response.ok) throw new Error(result.error || result.message || 'Could not update this booking request.')
+                bookingEditDialog.close()
+                await loadProfile()
+            } catch (error) {
+                showBookingEditError(error instanceof TypeError
+                    ? 'Could not connect to the booking service. Try again.'
+                    : error.message)
+            } finally {
+                saveButton.disabled = false
+            }
+        })
 
         // Confirm password reset and sign out only after explicit confirmation.
         const passwordDialog = $('#password-warning-dialog')
         $('#profile-password-open').addEventListener('click', () => passwordDialog.showModal())
         $('#password-warning-cancel').addEventListener('click', () => passwordDialog.close())
         $('#password-warning-confirm').addEventListener('click', () => {
-            window.location.assign('/forgot-password')
+            navigateWithLoading('/forgot-password')
         })
 
         // Revoke the server session when the guest confirms logout.
@@ -970,7 +1072,7 @@ if (document.querySelector('#profile-edit-form')) {
                 sessionStorage.removeItem('guestToken')
                 sessionStorage.removeItem('guestName')
                 sessionStorage.removeItem('guestEmail')
-                window.location.assign('/')
+                navigateWithLoading('/')
             } catch (error) {
                 logoutStatus.textContent = error instanceof TypeError
                     ? 'Could not connect to the account service. Make sure the API is running with npm run api.'
@@ -985,7 +1087,7 @@ if (document.querySelector('#profile-edit-form')) {
         const loadProfile = async () => {
             const token = sessionStorage.getItem('guestToken')
             if (!token) {
-                window.location.assign('/login#login')
+                navigateWithLoading('/login#login', { replace: true })
                 return
             }
 
@@ -997,7 +1099,7 @@ if (document.querySelector('#profile-edit-form')) {
                     sessionStorage.removeItem('guestToken')
                     sessionStorage.removeItem('guestName')
                     sessionStorage.removeItem('guestEmail')
-                    window.location.assign('/login#login')
+                    navigateWithLoading('/login#login', { replace: true })
                     return
                 }
                 const result = await response.json()

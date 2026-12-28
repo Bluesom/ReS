@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Mail\BookingNotification;
 use App\Models\Booking;
 use App\Models\GuestProfile;
 use App\Models\Offer;
@@ -12,15 +13,16 @@ use App\Models\User;
 use App\Services\AccountService;
 use App\Services\HotelDomainService;
 use App\Services\JwtService;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\HttpException;
-use Illuminate\Http\Exceptions\HttpResponseException;
 
 class HotelApiController extends Controller
 {
@@ -42,6 +44,7 @@ class HotelApiController extends Controller
             [$country, $callingCode] = explode(':', $pair, 2);
             $codes[$country] = $callingCode;
         }
+
         return $codes;
     }
 
@@ -60,6 +63,7 @@ class HotelApiController extends Controller
         }
 
         usort($countries, fn ($a, $b) => strcasecmp($a['name'], $b['name']));
+
         return response()->json($countries);
     }
 
@@ -74,7 +78,7 @@ class HotelApiController extends Controller
     {
         if ($request->query('admin') === 'true') {
             $admin = $request->user();
-            if (!$admin || $admin->role !== 'admin') {
+            if (! $admin || $admin->role !== 'admin') {
                 return response()->json(['error' => 'An administrator must log in to access this data.'], 401);
             }
 
@@ -84,6 +88,7 @@ class HotelApiController extends Controller
         }
 
         $today = now('UTC')->toDateString();
+
         return response()->json(Offer::query()->where('active', true)
             ->whereDate('start_date', '<=', $today)
             ->whereDate('end_date', '>=', $today)
@@ -97,7 +102,7 @@ class HotelApiController extends Controller
             'password' => ['required', 'string', 'max:128'],
         ]);
         $user = app(AccountService::class)->authenticate($data['email'], $data['password']);
-        if (!$user) {
+        if (! $user) {
             return response()->json(['error' => 'Email or password is incorrect.'], 401);
         }
 
@@ -128,6 +133,7 @@ class HotelApiController extends Controller
     public function adminSession(Request $request)
     {
         $user = $request->user();
+
         return response()->json([
             'id' => $user->source_id,
             'adminNumber' => $user->adminProfile?->admin_number,
@@ -166,8 +172,8 @@ class HotelApiController extends Controller
         $countryCode = strtoupper($data['countryCode']);
         $country = \Locale::getDisplayRegion('en_'.$countryCode, 'en');
         $phone = $this->normalizePhone($data['phone']);
-        if (!array_key_exists($countryCode, self::dialCodes()) || !$country || !$this->validPhone($phone)) {
-            return response()->json(['error' => !$country ? 'Choose a valid country.' : 'Enter a valid international phone number.'], 400);
+        if (! array_key_exists($countryCode, self::dialCodes()) || ! $country || ! $this->validPhone($phone)) {
+            return response()->json(['error' => ! $country ? 'Choose a valid country.' : 'Enter a valid international phone number.'], 400);
         }
 
         DB::transaction(function () use ($user, $data, $email, $country, $phone) {
@@ -181,6 +187,7 @@ class HotelApiController extends Controller
     public function logout(Request $request)
     {
         app(AccountService::class)->logout($request);
+
         return response()->noContent();
     }
 
@@ -195,7 +202,7 @@ class HotelApiController extends Controller
             'confirmPassword.same' => 'Passwords do not match.',
         ]);
         $user = User::query()->where('email', mb_strtolower(trim($data['email'])))->first();
-        if (!$user || ($user->role === 'guest' && !$user->guestProfile?->active)) {
+        if (! $user || ($user->role === 'guest' && ! $user->guestProfile?->active)) {
             return response()->json(['error' => 'No account was found with that email address.'], 404);
         }
         if (strlen($data['password']) > 128) {
@@ -229,14 +236,14 @@ class HotelApiController extends Controller
         $countryCode = strtoupper($data['countryCode']);
         $country = \Locale::getDisplayRegion('en_'.$countryCode, 'en');
         $phoneCountryCode = strtoupper($data['phoneCountryCode']);
-        if (!array_key_exists($phoneCountryCode, self::dialCodes())) {
+        if (! array_key_exists($phoneCountryCode, self::dialCodes())) {
             return response()->json(['error' => 'Choose a valid phone country code.'], 400);
         }
         $phone = '+'.self::dialCodes()[$phoneCountryCode].ltrim($data['phone'], '0');
-        if (!array_key_exists($countryCode, self::dialCodes()) || !$country) {
+        if (! array_key_exists($countryCode, self::dialCodes()) || ! $country) {
             return response()->json(['error' => 'Choose a valid country.'], 400);
         }
-        if (!$this->validPhone($phone)) {
+        if (! $this->validPhone($phone)) {
             return response()->json(['error' => 'Enter a valid phone number for the selected country code.'], 400);
         }
 
@@ -259,6 +266,11 @@ class HotelApiController extends Controller
             'requests' => ['nullable', 'string', 'max:2000'],
         ]);
         [$booking, $roomType] = app(HotelDomainService::class)->createGuestBooking($request->user(), $data);
+        $this->sendBookingNotification(
+            $booking,
+            'Booking request received',
+            "We received your booking request {$booking->source_id}. Your dates are not confirmed until the hotel approves the request."
+        );
 
         return response()->json([
             'booking' => [
@@ -272,6 +284,67 @@ class HotelApiController extends Controller
             ],
             'message' => 'Your availability request has been saved as a pending booking.',
         ], 201);
+    }
+
+    public function updateGuestBooking(Request $request, string $id)
+    {
+        $data = $this->validated($request->all(), [
+            'checkIn' => ['required', 'date_format:Y-m-d'],
+            'checkOut' => ['required', 'date_format:Y-m-d'],
+            'guests' => ['required', 'integer', 'min:1', 'max:20'],
+            'roomTypeId' => ['required', 'string', 'max:64'],
+        ]);
+        $booking = Booking::query()
+            ->where('guest_profile_id', $request->user()->guestProfile->id)
+            ->where('source_id', $id)
+            ->first();
+        if (! $booking) {
+            return response()->json(['error' => 'Booking not found.'], 404);
+        }
+
+        $paymentWasRecorded = $booking->payment_status === 'paid';
+        $booking = app(HotelDomainService::class)->updateGuestBooking($booking, $data);
+        $message = "Your pending booking request {$booking->source_id} was updated. The hotel will review the new details.";
+        if ($paymentWasRecorded) {
+            $message .= ' Its payment status was reset to unpaid; contact the hotel to reconcile any payment already received.';
+        }
+        $this->sendBookingNotification(
+            $booking,
+            'Booking request updated',
+            $message
+        );
+
+        return response()->json([
+            'booking' => $this->bookingData($booking),
+            'message' => 'Your pending booking request was updated.',
+        ]);
+    }
+
+    public function cancelGuestBooking(Request $request, string $id)
+    {
+        $booking = Booking::query()
+            ->where('guest_profile_id', $request->user()->guestProfile->id)
+            ->where('source_id', $id)
+            ->first();
+        if (! $booking) {
+            return response()->json(['error' => 'Booking not found.'], 404);
+        }
+
+        $booking = app(HotelDomainService::class)->cancelGuestBooking($booking);
+        $message = "Your booking {$booking->source_id} was cancelled.";
+        if ($booking->payment_status === 'paid') {
+            $message .= ' Contact the hotel directly about any offline payment already recorded.';
+        }
+        $this->sendBookingNotification(
+            $booking,
+            'Booking cancelled',
+            $message
+        );
+
+        return response()->json([
+            'booking' => $this->bookingData($booking),
+            'message' => 'Your booking was cancelled.',
+        ]);
     }
 
     public function bookings()
@@ -304,13 +377,27 @@ class HotelApiController extends Controller
             'status' => ['sometimes', 'string', 'in:pending,confirmed,checked-in,checked-out,cancelled'],
             'roomId' => ['sometimes', 'nullable', 'string', 'max:64'],
             'offerId' => ['sometimes', 'nullable', 'string', 'max:64'],
+            'paymentStatus' => ['sometimes', 'string', 'in:unpaid,paid'],
+            'paymentMethod' => ['nullable', 'required_if:paymentStatus,paid', 'string', 'in:cash,bank_transfer'],
         ]);
         $booking = Booking::query()->with('roomType')->where('source_id', $id)->first();
-        if (!$booking) {
+        if (! $booking) {
             return response()->json(['error' => 'Booking not found.'], 404);
         }
 
+        $previousStatus = $booking->status;
+        $previousPaymentStatus = $booking->payment_status;
         $result = app(HotelDomainService::class)->updateBooking($booking, $data);
+        $notices = [];
+        if ($result->status !== $previousStatus) {
+            $notices[] = "The status of your booking {$result->source_id} is now {$result->status}.";
+        }
+        if ($result->payment_status !== $previousPaymentStatus) {
+            $notices[] = "The payment status of your booking {$result->source_id} is now {$result->payment_status}.";
+        }
+        if ($notices) {
+            $this->sendBookingNotification($result, 'Booking updated', implode("\n", $notices));
+        }
 
         return response()->json($this->bookingData($result));
     }
@@ -319,42 +406,46 @@ class HotelApiController extends Controller
     {
         $data = $this->roomTypeInput($request);
         $roomType = RoomType::query()->create(['source_id' => 'RT-'.Str::uuid()] + $data);
+
         return response()->json($this->roomTypeData($roomType), 201);
     }
 
     public function updateRoomType(Request $request, string $id)
     {
         $roomType = RoomType::query()->where('source_id', $id)->first();
-        if (!$roomType) {
+        if (! $roomType) {
             return response()->json(['error' => 'Room type not found.'], 404);
         }
         $roomType->update($this->roomTypeInput($request));
+
         return response()->json($this->roomTypeData($roomType->fresh()));
     }
 
     public function deleteRoomType(string $id)
     {
         $roomType = RoomType::query()->where('source_id', $id)->first();
-        if (!$roomType) {
+        if (! $roomType) {
             return response()->json(['error' => 'Room type not found.'], 404);
         }
         if ($roomType->rooms()->exists() || $roomType->bookings()->exists()) {
             return response()->json(['error' => 'This room type is used by a room or booking. Remove its physical rooms and retain the type for booking history.'], 409);
         }
         $roomType->delete();
+
         return response()->noContent();
     }
 
     public function createRoom(Request $request)
     {
         $room = Room::query()->create(['source_id' => 'R-'.Str::uuid()] + $this->roomInput($request));
+
         return response()->json($this->roomData($room->load('roomType')), 201);
     }
 
     public function updateRoom(Request $request, string $id)
     {
         $room = Room::query()->where('source_id', $id)->first();
-        if (!$room) {
+        if (! $room) {
             return response()->json(['error' => 'Room not found.'], 404);
         }
         $data = $this->roomInput($request);
@@ -367,19 +458,21 @@ class HotelApiController extends Controller
             return response()->json(['error' => 'This room has an upcoming or active stay. Reassign or cancel it before marking the room under maintenance.'], 409);
         }
         $room->update($data);
+
         return response()->json($this->roomData($room->fresh()->load('roomType')));
     }
 
     public function deleteRoom(string $id)
     {
         $room = Room::query()->where('source_id', $id)->first();
-        if (!$room) {
+        if (! $room) {
             return response()->json(['error' => 'Room not found.'], 404);
         }
         if ($room->bookings()->exists()) {
             return response()->json(['error' => 'This room is referenced by booking history and cannot be deleted.'], 409);
         }
         $room->delete();
+
         return response()->noContent();
     }
 
@@ -397,7 +490,7 @@ class HotelApiController extends Controller
             return response()->json(['error' => 'An account with this email already exists.'], 409);
         }
         $phone = $this->normalizePhone($data['phone']);
-        if (!$this->validPhone($phone)) {
+        if (! $this->validPhone($phone)) {
             return response()->json(['error' => 'Enter a valid international phone number, including its country code.'], 400);
         }
 
@@ -418,6 +511,7 @@ class HotelApiController extends Controller
                 'country' => trim($data['country']),
                 'phone' => $phone,
             ]);
+
             return [$user, $profile];
         });
 
@@ -427,7 +521,7 @@ class HotelApiController extends Controller
     public function updateGuest(Request $request, string $id)
     {
         $guest = GuestProfile::query()->whereHas('user', fn ($query) => $query->where('source_id', $id))->with('user')->first();
-        if (!$guest) {
+        if (! $guest) {
             return response()->json(['error' => 'Guest not found.'], 404);
         }
 
@@ -442,7 +536,7 @@ class HotelApiController extends Controller
         }
         if ($request->exists('email')) {
             $email = is_string($request->input('email')) ? mb_strtolower(trim($request->input('email'))) : '';
-            if (!filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 254) {
+            if (! filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 254) {
                 return response()->json(['error' => 'Enter a valid email address.'], 400);
             }
             if (User::query()->where('email', $email)->where('id', '<>', $guest->user_id)->exists()) {
@@ -452,7 +546,7 @@ class HotelApiController extends Controller
         }
         if ($request->exists('phone')) {
             $phone = is_string($request->input('phone')) ? $this->normalizePhone($request->input('phone')) : '';
-            if (!$this->validPhone($phone)) {
+            if (! $this->validPhone($phone)) {
                 return response()->json(['error' => 'Enter a valid international phone number, including its country code.'], 400);
             }
             $profileUpdates['phone'] = $phone;
@@ -465,7 +559,7 @@ class HotelApiController extends Controller
             $profileUpdates['country'] = $country;
         }
         if ($request->exists('active')) {
-            if (!is_bool($request->input('active'))) {
+            if (! is_bool($request->input('active'))) {
                 return response()->json(['error' => 'Account active state must be true or false.'], 400);
             }
             $profileUpdates['active'] = $request->input('active');
@@ -483,44 +577,49 @@ class HotelApiController extends Controller
             app(JwtService::class)->revokeAll($guest->user);
             Auth::forgetGuards();
         }
+
         return response()->json($this->guestData($guest->fresh()->load('user')));
     }
 
     public function deleteGuest(string $id)
     {
         $guest = GuestProfile::query()->whereHas('user', fn ($query) => $query->where('source_id', $id))->with('user')->first();
-        if (!$guest) {
+        if (! $guest) {
             return response()->json(['error' => 'Guest not found.'], 404);
         }
         $guest->update(['active' => false]);
         app(JwtService::class)->revokeAll($guest->user);
         Auth::forgetGuards();
+
         return response()->json($this->guestData($guest->fresh()->load('user')));
     }
 
     public function createOffer(Request $request)
     {
         $offer = Offer::query()->create(['source_id' => 'O-'.Str::uuid()] + $this->offerInput($request));
+
         return response()->json($this->offerData($offer), 201);
     }
 
     public function updateOffer(Request $request, string $id)
     {
         $offer = Offer::query()->where('source_id', $id)->first();
-        if (!$offer) {
+        if (! $offer) {
             return response()->json(['error' => 'Offer not found.'], 404);
         }
         $offer->update($this->offerInput($request));
+
         return response()->json($this->offerData($offer->fresh()));
     }
 
     public function deleteOffer(string $id)
     {
         $offer = Offer::query()->where('source_id', $id)->first();
-        if (!$offer) {
+        if (! $offer) {
             return response()->json(['error' => 'Offer not found.'], 404);
         }
         $offer->delete();
+
         return response()->noContent();
     }
 
@@ -533,19 +632,20 @@ class HotelApiController extends Controller
             'image/png' => ['png', fn ($bytes) => substr($bytes, 0, 8) === "\x89PNG\r\n\x1a\n"],
             'image/webp' => ['webp', fn ($bytes) => strlen($bytes) >= 12 && substr($bytes, 0, 4) === 'RIFF' && substr($bytes, 8, 4) === 'WEBP'],
         ];
-        if (!isset($formats[$mime])) {
+        if (! isset($formats[$mime])) {
             return response()->json(['error' => 'Choose a JPEG, PNG, or WebP image.'], 400);
         }
         if (strlen($content) > 5 * 1024 * 1024) {
             return response()->json(['error' => 'Room photos must be 5 MB or smaller.'], 413);
         }
-        if (!$formats[$mime][1]($content)) {
+        if (! $formats[$mime][1]($content)) {
             return response()->json(['error' => 'The selected file does not match its image format.'], 400);
         }
         $name = 'room-'.Str::uuid().'.'.$formats[$mime][0];
-        if (!Storage::disk('public')->put('assets/'.$name, $content)) {
+        if (! Storage::disk('public')->put('assets/'.$name, $content)) {
             throw new HttpException(500, 'Could not store the uploaded image.');
         }
+
         return response()->json(['imagePath' => './Storage/Assets/'.$name], 201);
     }
 
@@ -574,6 +674,7 @@ class HotelApiController extends Controller
         $data['amenities'] = array_values(array_unique($data['amenities'] ?? []));
         $data['meal_plan'] = $data['mealPlan'];
         unset($data['imagePath'], $data['ratePerNight'], $data['bedType'], $data['smokingAllowed'], $data['mealPlan']);
+
         return $data;
     }
 
@@ -586,7 +687,7 @@ class HotelApiController extends Controller
             'status' => ['required', 'in:available,maintenance'],
         ]);
         $roomType = RoomType::query()->where('source_id', $data['roomTypeId'])->first();
-        if (!$roomType) {
+        if (! $roomType) {
             throw new HttpException(400, 'Choose an existing room type.');
         }
         $number = trim($data['roomNumber']);
@@ -597,6 +698,7 @@ class HotelApiController extends Controller
         if ($duplicate->exists()) {
             throw new HttpException(400, 'Room number already exists.');
         }
+
         return [
             'room_number' => $number,
             'room_type_id' => $roomType->id,
@@ -621,6 +723,7 @@ class HotelApiController extends Controller
             throw new HttpException(400, 'Percentage discount must be between 1 and 100.');
         }
         $this->validateImagePath($data['imagePath'] ?? '', 'Offer image');
+
         return [
             'title' => trim($data['title']),
             'description' => trim($data['description']),
@@ -637,7 +740,7 @@ class HotelApiController extends Controller
     {
         $isLocalImage = str_starts_with($imagePath, './Assets/') ||
             str_starts_with($imagePath, './Storage/Assets/');
-        if ($imagePath !== '' && (!$isLocalImage ||
+        if ($imagePath !== '' && (! $isLocalImage ||
             str_contains($imagePath, '..') || preg_match('/["\'<>\s\x00-\x1f\\\\]/', $imagePath))) {
             throw new HttpException(400, "{$label} must be a local path inside the Assets folder.");
         }
@@ -651,6 +754,7 @@ class HotelApiController extends Controller
                 'error' => $validator->errors()->first(),
             ], 400));
         }
+
         return $validator->validated();
     }
 
@@ -667,6 +771,7 @@ class HotelApiController extends Controller
     {
         $phone = trim($phone);
         $digits = preg_replace('/\D+/', '', $phone);
+
         return str_starts_with($phone, '+') ? '+'.$digits : '+'.$digits;
     }
 
@@ -678,6 +783,7 @@ class HotelApiController extends Controller
     private function guestData(GuestProfile $guest): array
     {
         $user = $guest->user;
+
         return [
             'id' => $user->source_id,
             'guestNumber' => $guest->guest_number,
@@ -703,7 +809,12 @@ class HotelApiController extends Controller
                 'checkOut' => $booking->check_out->format('Y-m-d'),
                 'guests' => $booking->guests,
                 'status' => $booking->status,
+                'roomTypeId' => $booking->roomType?->source_id,
+                'totalAmount' => (float) $booking->total_amount,
+                'paymentStatus' => $booking->payment_status,
+                'paymentMethod' => $booking->payment_method,
             ])->values();
+
         return [
             'guest' => [
                 'id' => $guest->user->source_id,
@@ -764,6 +875,7 @@ class HotelApiController extends Controller
     private function bookingData(Booking $booking): array
     {
         $booking->loadMissing(['guestProfile.user', 'roomType', 'room']);
+
         return [
             'id' => $booking->source_id,
             'guestId' => $booking->guestProfile?->user?->source_id,
@@ -779,7 +891,18 @@ class HotelApiController extends Controller
             'appliedOffer' => $booking->applied_offer,
             'offerDiscountAmount' => (float) $booking->offer_discount_amount,
             'requests' => $booking->requests ?? '',
+            'paymentStatus' => $booking->payment_status,
+            'paymentMethod' => $booking->payment_method,
+            'paidAt' => $booking->paid_at?->toISOString(),
             'createdAt' => $booking->created_at?->toISOString(),
         ];
+    }
+
+    private function sendBookingNotification(Booking $booking, string $subject, string $body): void
+    {
+        $booking->loadMissing('guestProfile.user');
+        Mail::mailer('log')
+            ->to($booking->guestProfile->user->email)
+            ->send(new BookingNotification($subject, $body));
     }
 }
