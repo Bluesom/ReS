@@ -1,4 +1,5 @@
 import { API_BASE_URL, apiFetch } from './api.js';
+import { formatCurrency } from './currency.js';
 import { navigateWithLoading } from './navigation.js';
 const resolveImagePath = (imagePath) => typeof imagePath === 'string'
     ? imagePath
@@ -10,23 +11,33 @@ const getAdminHeaders = (headers = {}) => ({
     Authorization: `Bearer ${sessionStorage.getItem('adminToken') || ''}`,
 });
 
-const fetchBookings = async () => {
-    const response = await apiFetch(`${API_BASE_URL}/bookings`, { headers: getAdminHeaders() });
-    if (!response.ok) throw new Error('Failed to load bookings from server.');
-    return await response.json();
-};
+const fetchCollection = async (endpoint, errorMessage) => {
+    const records = []
+    let page = 1
+    let lastPage = 1
 
-const fetchRooms = async () => {
-    const response = await apiFetch(`${API_BASE_URL}/rooms`, { headers: getAdminHeaders() });
-    if (!response.ok) throw new Error('Failed to load rooms from server.');
-    return await response.json();
-};
+    do {
+        const response = await apiFetch(`${API_BASE_URL}/${endpoint}?page=${page}&per_page=100`, {
+            headers: getAdminHeaders(),
+        })
+        if (!response.ok) throw new Error(errorMessage)
+        const result = await response.json()
+        if (!Array.isArray(result.data) || !Number.isInteger(result.last_page)) {
+            throw new Error(`The server returned an invalid paginated ${endpoint} response.`)
+        }
+        records.push(...result.data)
+        page = result.current_page + 1
+        lastPage = result.last_page
+    } while (page <= lastPage)
 
-const fetchGuests = async () => {
-    const response = await apiFetch(`${API_BASE_URL}/guests`, { headers: getAdminHeaders() });
-    if (!response.ok) throw new Error('Failed to load guests from server.');
-    return await response.json();
-};
+    return records
+}
+
+const fetchBookings = () => fetchCollection('bookings', 'Failed to load bookings from server.')
+
+const fetchRooms = () => fetchCollection('rooms', 'Failed to load rooms from server.')
+
+const fetchGuests = () => fetchCollection('guests', 'Failed to load guests from server.')
 
 const fetchRoomTypes = async () => {
     const response = await apiFetch(`${API_BASE_URL}/roomTypes`, { headers: getAdminHeaders() });
@@ -34,10 +45,10 @@ const fetchRoomTypes = async () => {
     return await response.json();
 };
 
-const sendJson = async (url, method, body, fallbackMessage) => {
+const sendJson = async (url, method, body, fallbackMessage, extraHeaders = {}) => {
     const response = await apiFetch(url, {
         method,
-        headers: getAdminHeaders({ 'Content-Type': 'application/json' }),
+        headers: getAdminHeaders({ 'Content-Type': 'application/json', ...extraHeaders }),
         body: JSON.stringify(body),
     })
     const result = response.status === 204 ? null : await response.json()
@@ -83,8 +94,17 @@ const fetchOffers = async () => {
     return await response.json();
 };
 
-const updateBooking = (bookingId, changes) =>
-    sendJson(`${API_BASE_URL}/bookings/${encodeURIComponent(bookingId)}`, 'PATCH', changes, 'Failed to update booking.')
+const updateBooking = (bookingId, changes, extraHeaders = {}) =>
+    sendJson(`${API_BASE_URL}/bookings/${encodeURIComponent(bookingId)}`, 'PATCH', changes, 'Failed to update booking.', extraHeaders)
+
+const recordRefund = (bookingId, refund, idempotencyKey) =>
+    sendJson(
+        `${API_BASE_URL}/bookings/${encodeURIComponent(bookingId)}/refunds`,
+        'POST',
+        refund,
+        'Failed to record refund.',
+        { 'Idempotency-Key': idempotencyKey }
+    )
 
 const saveOffer = async (offerId, offer) => {
     const response = await apiFetch(`${API_BASE_URL}/offers${offerId ? `/${encodeURIComponent(offerId)}` : ''}`, {
@@ -172,10 +192,6 @@ const formatDate = (isoDate) => {
     const date = new Date(year, month - 1, day, 12)
     return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
 }
-
-const formatCurrency = (amount) =>
-    (Number.isFinite(Number(amount)) ? Number(amount) : 0)
-        .toLocaleString(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })
 
 // --- KPI CALCULATIONS & RENDERING ---
 
@@ -527,12 +543,40 @@ const openBookingModal = (bookingId) => {
     document.querySelector('#modal-guest-count').textContent = booking.guests
     document.querySelector('#modal-check-in').textContent = formatDate(booking.checkIn)
     document.querySelector('#modal-check-out').textContent = formatDate(booking.checkOut)
-    document.querySelector('#modal-total').textContent = formatCurrency(booking.totalAmount)
+    document.querySelector('#modal-total').textContent = formatCurrency(booking.totalAmount, booking.currency)
+    document.querySelector('#modal-price-breakdown').textContent =
+        `${formatCurrency(booking.baseAmount, booking.currency)} subtotal − ${formatCurrency(booking.offerDiscountAmount, booking.currency)} discount + ${formatCurrency(booking.taxAmount, booking.currency)} tax (${booking.taxRate}%) · deposit ${formatCurrency(booking.depositAmount, booking.currency)} · due ${booking.paymentDueAt ? formatDate(booking.paymentDueAt.slice(0, 10)) : 'not set'}`
     document.querySelector('#modal-requests').textContent = booking.requests || 'None'
     document.querySelector('#modal-status-select').value = booking.status
-    document.querySelector('#modal-payment-status').value = booking.paymentStatus || 'unpaid'
-    document.querySelector('#modal-payment-method').value = booking.paymentMethod || ''
-    document.querySelector('#modal-payment-method').disabled = booking.paymentStatus !== 'paid'
+    document.querySelector('#modal-payment-status').textContent = formatStatusLabel(booking.paymentStatus || 'unpaid')
+    document.querySelector('#modal-payment-method').value = ''
+    const recordedPayments = booking.paymentTransactions.filter((transaction) =>
+        transaction.type === 'payment' && transaction.status === 'recorded'
+    ).reduce((sum, transaction) => sum + Number(transaction.amount), 0)
+    const recordedRefunds = booking.paymentTransactions.filter((transaction) =>
+        transaction.type === 'refund' && transaction.status === 'recorded'
+    ).reduce((sum, transaction) => sum + Number(transaction.amount), 0)
+    const outstanding = Math.max(0, Number(booking.totalAmount) - recordedPayments + recordedRefunds)
+    const depositOutstanding = Math.max(0, Number(booking.depositAmount) - recordedPayments + recordedRefunds)
+    document.querySelector('#modal-payment-amount').value = String(Math.min(
+        outstanding,
+        depositOutstanding > 0 ? depositOutstanding : outstanding
+    ))
+    document.querySelector('#modal-payment-hint').textContent = depositOutstanding > 0
+        ? `Record at least ${formatCurrency(depositOutstanding, booking.currency)} before confirming.`
+        : `Outstanding balance: ${formatCurrency(outstanding, booking.currency)}.`
+    const history = document.querySelector('#modal-payment-history')
+    history.replaceChildren(...booking.paymentTransactions.map((transaction) => {
+        const item = document.createElement('li')
+        item.textContent = `${formatStatusLabel(transaction.type)} · ${formatCurrency(transaction.amount, transaction.currency)} · ${transaction.method || 'manual'} · ${formatStatusLabel(transaction.status)}`
+        return item
+    }))
+    const pendingRefund = booking.paymentTransactions.filter((transaction) =>
+        transaction.type === 'refund' && transaction.status === 'pending'
+    ).reduce((sum, transaction) => sum + Number(transaction.amount), 0)
+    document.querySelector('#modal-refund-controls').classList.toggle('hidden', pendingRefund <= 0)
+    document.querySelector('#modal-refund-amount').value = pendingRefund > 0 ? String(pendingRefund) : ''
+    document.querySelector('#modal-refund-method').value = ''
     const roomSelect = document.querySelector('#modal-room-select')
     const compatibleRooms = state.rooms.filter((room) =>
         room.roomTypeId === booking.roomTypeId &&
@@ -735,14 +779,8 @@ const handleModalSave = async () => {
     if (!booking) return
     const newStatus = document.querySelector('#modal-status-select').value
     const roomId = document.querySelector('#modal-room-select').value || null
-    const paymentStatus = document.querySelector('#modal-payment-status').value
-    const paymentMethod = document.querySelector('#modal-payment-method').value || null
     if (['confirmed', 'checked-in'].includes(newStatus) && !roomId) {
         alert('Assign a physical room before confirming or checking the guest in.')
-        return
-    }
-    if (paymentStatus === 'paid' && !paymentMethod) {
-        alert('Choose cash or bank transfer before recording a payment.')
         return
     }
     const selectedOfferId = document.querySelector('#modal-offer-select').value
@@ -753,13 +791,59 @@ const handleModalSave = async () => {
             status: newStatus,
             roomId,
             offerId: selectedOffer?.id || null,
-            paymentStatus,
-            paymentMethod: paymentStatus === 'paid' ? paymentMethod : null,
         })
         await init()
-        closeBookingModal()
+        if (activeBookingId) openBookingModal(activeBookingId)
     } catch (error) {
         alert(error.message)
+    }
+}
+
+const handleRecordPayment = async () => {
+    if (!activeBookingId) return
+    const amount = Number(document.querySelector('#modal-payment-amount').value)
+    const method = document.querySelector('#modal-payment-method').value
+    const button = document.querySelector('#modal-payment-record')
+    if (!Number.isFinite(amount) || amount <= 0 || !method) {
+        alert('Enter a payment amount and choose cash or bank transfer.')
+        return
+    }
+
+    button.disabled = true
+    try {
+        await updateBooking(activeBookingId, {
+            paymentStatus: 'paid',
+            paymentAmount: amount,
+            paymentMethod: method,
+        }, { 'Idempotency-Key': crypto.randomUUID() })
+        await init()
+        if (activeBookingId) openBookingModal(activeBookingId)
+    } catch (error) {
+        alert(error.message)
+    } finally {
+        button.disabled = false
+    }
+}
+
+const handleRecordRefund = async () => {
+    if (!activeBookingId) return
+    const amount = Number(document.querySelector('#modal-refund-amount').value)
+    const method = document.querySelector('#modal-refund-method').value
+    const button = document.querySelector('#modal-refund-record')
+    if (!Number.isFinite(amount) || amount <= 0 || !method) {
+        alert('Enter a refund amount and choose the offline refund method.')
+        return
+    }
+
+    button.disabled = true
+    try {
+        await recordRefund(activeBookingId, { amount, method }, crypto.randomUUID())
+        await init()
+        if (activeBookingId) openBookingModal(activeBookingId)
+    } catch (error) {
+        alert(error.message)
+    } finally {
+        button.disabled = false
     }
 }
 
@@ -949,6 +1033,8 @@ const init = async () => {
     document.querySelector('#modal-close').addEventListener('click', closeBookingModal)
     document.querySelector('#modal-cancel').addEventListener('click', closeBookingModal)
     document.querySelector('#modal-save').addEventListener('click', handleModalSave)
+    document.querySelector('#modal-payment-record').addEventListener('click', handleRecordPayment)
+    document.querySelector('#modal-refund-record').addEventListener('click', handleRecordRefund)
     document.querySelector('#booking-modal').addEventListener('click', (event) => {
         if (event.target.id === 'booking-modal') closeBookingModal()
     })

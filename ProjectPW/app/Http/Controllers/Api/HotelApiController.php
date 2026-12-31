@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Services\AccountService;
 use App\Services\HotelDomainService;
 use App\Services\JwtService;
+use Carbon\Carbon;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -72,6 +73,25 @@ class HotelApiController extends Controller
         return response()->json(RoomType::query()->orderBy('id')->get()->map(
             fn (RoomType $roomType) => $this->roomTypeData($roomType)
         ));
+    }
+
+    public function availability(Request $request)
+    {
+        $data = $this->validated($request->query(), [
+            'checkIn' => ['required', 'date_format:Y-m-d'],
+            'checkOut' => ['required', 'date_format:Y-m-d', 'after:checkIn'],
+            'guests' => ['required', 'integer', 'min:1', 'max:20'],
+            'roomTypeId' => ['required', 'string', 'max:64'],
+        ]);
+        $quote = app(HotelDomainService::class)->quoteAvailability($data);
+        if (! $quote['available']) {
+            return response()->json([
+                'error' => 'No rooms of this type are available for the selected dates.',
+                'availability' => $quote,
+            ], 409);
+        }
+
+        return response()->json($quote);
     }
 
     public function offers(Request $request)
@@ -264,13 +284,29 @@ class HotelApiController extends Controller
             'guests' => ['required', 'integer', 'min:1', 'max:20'],
             'roomTypeId' => ['required', 'string', 'max:64'],
             'requests' => ['nullable', 'string', 'max:2000'],
+            'idempotencyKey' => ['sometimes', 'string', 'max:100', 'regex:/^[A-Za-z0-9._:-]+$/'],
         ]);
-        [$booking, $roomType] = app(HotelDomainService::class)->createGuestBooking($request->user(), $data);
-        $this->sendBookingNotification(
-            $booking,
-            'Booking request received',
-            "We received your booking request {$booking->source_id}. Your dates are not confirmed until the hotel approves the request."
-        );
+        if ($request->hasHeader('Idempotency-Key')) {
+            $data['idempotencyKey'] = $this->validated(
+                ['idempotencyKey' => $request->header('Idempotency-Key')],
+                ['idempotencyKey' => ['required', 'string', 'max:100', 'regex:/^[A-Za-z0-9._:-]+$/']]
+            )['idempotencyKey'];
+        }
+        $data['idempotencyHash'] = hash('sha256', json_encode([
+            $data['checkIn'],
+            $data['checkOut'],
+            (int) $data['guests'],
+            $data['roomTypeId'],
+            $data['requests'] ?? '',
+        ], JSON_THROW_ON_ERROR));
+        [$booking, $roomType, $created] = app(HotelDomainService::class)->createGuestBooking($request->user(), $data);
+        if ($created) {
+            $this->sendBookingNotification(
+                $booking,
+                'Booking request received',
+                "We received your booking request {$booking->source_id}. Your dates are not confirmed until the hotel approves the request."
+            );
+        }
 
         return response()->json([
             'booking' => [
@@ -280,10 +316,18 @@ class HotelApiController extends Controller
                 'guests' => $booking->guests,
                 'status' => $booking->status,
                 'totalAmount' => (float) $booking->total_amount,
+                'currency' => $booking->currency,
+                'baseAmount' => (float) $booking->base_amount,
+                'offerDiscountAmount' => (float) $booking->offer_discount_amount,
+                'taxRate' => (float) $booking->tax_rate,
+                'taxAmount' => (float) $booking->tax_amount,
+                'depositAmount' => (float) $booking->deposit_amount,
+                'paymentDueAt' => $booking->payment_due_at?->toISOString(),
+                'invoiceNumber' => $booking->invoice_number,
                 'roomType' => $roomType->name,
             ],
             'message' => 'Your availability request has been saved as a pending booking.',
-        ], 201);
+        ], $created ? 201 : 200);
     }
 
     public function updateGuestBooking(Request $request, string $id)
@@ -332,8 +376,8 @@ class HotelApiController extends Controller
 
         $booking = app(HotelDomainService::class)->cancelGuestBooking($booking);
         $message = "Your booking {$booking->source_id} was cancelled.";
-        if ($booking->payment_status === 'paid') {
-            $message .= ' Contact the hotel directly about any offline payment already recorded.';
+        if ($booking->payment_status === 'refund_pending') {
+            $message .= ' A full offline refund was requested. The hotel must record and complete the refund.';
         }
         $this->sendBookingNotification(
             $booking,
@@ -347,16 +391,63 @@ class HotelApiController extends Controller
         ]);
     }
 
-    public function bookings()
+    public function guestBookingInvoice(Request $request, string $id)
     {
-        return response()->json(Booking::query()->with(['guestProfile.user', 'roomType'])
-            ->orderByDesc('check_in')->get()->map(fn (Booking $booking) => $this->bookingData($booking)));
+        $booking = Booking::query()
+            ->where('guest_profile_id', $request->user()->guestProfile->id)
+            ->where('source_id', $id)
+            ->with(['roomType', 'paymentTransactions'])
+            ->first();
+        if (! $booking) {
+            return response()->json(['error' => 'Booking not found.'], 404);
+        }
+
+        return response()->json([
+            'invoiceNumber' => $booking->invoice_number,
+            'bookingId' => $booking->source_id,
+            'issuedAt' => $booking->created_at?->toISOString(),
+            'guestName' => $request->user()->name,
+            'roomType' => $booking->roomType?->name,
+            'checkIn' => $booking->check_in->format('Y-m-d'),
+            'checkOut' => $booking->check_out->format('Y-m-d'),
+            'currency' => $booking->currency,
+            'subtotal' => (float) $booking->base_amount,
+            'discount' => (float) $booking->offer_discount_amount,
+            'taxRate' => (float) $booking->tax_rate,
+            'taxAmount' => (float) $booking->tax_amount,
+            'total' => (float) $booking->total_amount,
+            'paymentTransactions' => $booking->paymentTransactions
+                ->where('status', 'recorded')
+                ->map(fn ($transaction) => [
+                    'type' => $transaction->kind,
+                    'amount' => (float) $transaction->amount,
+                    'currency' => $transaction->currency,
+                    'method' => $transaction->method,
+                    'recordedAt' => $transaction->occurred_at?->toISOString(),
+                ])->values(),
+            'identityNotice' => 'Template invoice: configure the hotel legal name, address, tax registration and applicable local tax rules before production.',
+        ]);
     }
 
-    public function rooms()
+    public function bookings(Request $request)
     {
-        return response()->json(Room::query()->with('roomType')->orderBy('id')->get()
-            ->map(fn (Room $room) => $this->roomData($room)));
+        $page = $this->collectionPage($request);
+        $bookings = Booking::query()->with(['guestProfile.user', 'roomType', 'paymentTransactions'])
+            ->orderByDesc('check_in')->orderByDesc('id')
+            ->paginate($page['per_page'], ['*'], 'page', $page['page'])
+            ->through(fn (Booking $booking) => $this->bookingData($booking));
+
+        return response()->json($bookings);
+    }
+
+    public function rooms(Request $request)
+    {
+        $page = $this->collectionPage($request);
+        $rooms = Room::query()->with('roomType')->orderBy('id')
+            ->paginate($page['per_page'], ['*'], 'page', $page['page'])
+            ->through(fn (Room $room) => $this->roomData($room));
+
+        return response()->json($rooms);
     }
 
     public function roomTypes()
@@ -365,10 +456,14 @@ class HotelApiController extends Controller
             ->map(fn (RoomType $roomType) => $this->roomTypeData($roomType)));
     }
 
-    public function guests()
+    public function guests(Request $request)
     {
-        return response()->json(GuestProfile::query()->with('user')->orderBy('id')->get()
-            ->map(fn (GuestProfile $guest) => $this->guestData($guest)));
+        $page = $this->collectionPage($request);
+        $guests = GuestProfile::query()->with('user')->orderBy('id')
+            ->paginate($page['per_page'], ['*'], 'page', $page['page'])
+            ->through(fn (GuestProfile $guest) => $this->guestData($guest));
+
+        return response()->json($guests);
     }
 
     public function updateBooking(Request $request, string $id)
@@ -379,7 +474,15 @@ class HotelApiController extends Controller
             'offerId' => ['sometimes', 'nullable', 'string', 'max:64'],
             'paymentStatus' => ['sometimes', 'string', 'in:unpaid,paid'],
             'paymentMethod' => ['nullable', 'required_if:paymentStatus,paid', 'string', 'in:cash,bank_transfer'],
+            'paymentAmount' => ['sometimes', 'numeric', 'gt:0'],
+            'idempotencyKey' => ['sometimes', 'string', 'max:100', 'regex:/^[A-Za-z0-9._:-]+$/'],
         ]);
+        if ($request->hasHeader('Idempotency-Key')) {
+            $data['idempotencyKey'] = $this->validated(
+                ['idempotencyKey' => $request->header('Idempotency-Key')],
+                ['idempotencyKey' => ['required', 'string', 'max:100', 'regex:/^[A-Za-z0-9._:-]+$/']]
+            )['idempotencyKey'];
+        }
         $booking = Booking::query()->with('roomType')->where('source_id', $id)->first();
         if (! $booking) {
             return response()->json(['error' => 'Booking not found.'], 404);
@@ -387,7 +490,7 @@ class HotelApiController extends Controller
 
         $previousStatus = $booking->status;
         $previousPaymentStatus = $booking->payment_status;
-        $result = app(HotelDomainService::class)->updateBooking($booking, $data);
+        $result = app(HotelDomainService::class)->updateBooking($booking, $data, $request->user());
         $notices = [];
         if ($result->status !== $previousStatus) {
             $notices[] = "The status of your booking {$result->source_id} is now {$result->status}.";
@@ -398,6 +501,30 @@ class HotelApiController extends Controller
         if ($notices) {
             $this->sendBookingNotification($result, 'Booking updated', implode("\n", $notices));
         }
+
+        return response()->json($this->bookingData($result));
+    }
+
+    public function recordBookingRefund(Request $request, string $id)
+    {
+        $data = $this->validated($request->all(), [
+            'amount' => ['required', 'numeric', 'gt:0'],
+            'method' => ['required', 'string', 'in:cash,bank_transfer'],
+            'providerReference' => ['nullable', 'string', 'max:120'],
+            'idempotencyKey' => ['sometimes', 'string', 'max:100', 'regex:/^[A-Za-z0-9._:-]+$/'],
+        ]);
+        if ($request->hasHeader('Idempotency-Key')) {
+            $data['idempotencyKey'] = $this->validated(
+                ['idempotencyKey' => $request->header('Idempotency-Key')],
+                ['idempotencyKey' => ['required', 'string', 'max:100', 'regex:/^[A-Za-z0-9._:-]+$/']]
+            )['idempotencyKey'];
+        }
+        $booking = Booking::query()->where('source_id', $id)->first();
+        if (! $booking) {
+            return response()->json(['error' => 'Booking not found.'], 404);
+        }
+
+        $result = app(HotelDomainService::class)->recordBookingRefund($booking, $data, $request->user());
 
         return response()->json($this->bookingData($result));
     }
@@ -746,6 +873,19 @@ class HotelApiController extends Controller
         }
     }
 
+    private function collectionPage(Request $request): array
+    {
+        $page = $this->validated($request->query(), [
+            'page' => ['sometimes', 'integer', 'min:1'],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+        ]);
+
+        return [
+            'page' => (int) ($page['page'] ?? 1),
+            'per_page' => (int) ($page['per_page'] ?? 25),
+        ];
+    }
+
     private function validated(array $input, array $rules, array $messages = []): array
     {
         $validator = Validator::make($input, $rules, $messages);
@@ -800,19 +940,16 @@ class HotelApiController extends Controller
 
     private function guestProfileData(GuestProfile $guest): array
     {
-        $guest->loadMissing(['user', 'bookings.roomType']);
+        $guest->loadMissing([
+            'user',
+            'bookings.roomType',
+            'bookings.room',
+            'bookings.guestProfile.user',
+            'bookings.paymentTransactions',
+        ]);
         $bookings = $guest->bookings->sortByDesc(fn (Booking $booking) => $booking->check_in->format('Y-m-d'))
-            ->map(fn (Booking $booking) => [
-                'id' => $booking->source_id,
+            ->map(fn (Booking $booking) => $this->bookingData($booking) + [
                 'roomType' => $booking->roomType?->name ?? '',
-                'checkIn' => $booking->check_in->format('Y-m-d'),
-                'checkOut' => $booking->check_out->format('Y-m-d'),
-                'guests' => $booking->guests,
-                'status' => $booking->status,
-                'roomTypeId' => $booking->roomType?->source_id,
-                'totalAmount' => (float) $booking->total_amount,
-                'paymentStatus' => $booking->payment_status,
-                'paymentMethod' => $booking->payment_method,
             ])->values();
 
         return [
@@ -874,7 +1011,14 @@ class HotelApiController extends Controller
 
     private function bookingData(Booking $booking): array
     {
-        $booking->loadMissing(['guestProfile.user', 'roomType', 'room']);
+        $booking->loadMissing(['guestProfile.user', 'roomType', 'room', 'paymentTransactions']);
+
+        $checkIn = Carbon::parse($booking->check_in->format('Y-m-d'), config('billing.timezone'))->startOfDay();
+        $cancellationDeadline = now(config('billing.timezone'))->startOfDay()
+            ->addDays((int) config('billing.cancellation_deadline_days_before_check_in'));
+        $canCancel = $booking->status === 'pending' ||
+            ($booking->status === 'confirmed' && ! $checkIn->lt($cancellationDeadline));
+        $canEdit = $booking->status === 'pending' && $booking->paymentTransactions->isEmpty();
 
         return [
             'id' => $booking->source_id,
@@ -886,14 +1030,33 @@ class HotelApiController extends Controller
             'checkOut' => $booking->check_out->format('Y-m-d'),
             'guests' => (int) $booking->guests,
             'status' => $booking->status,
+            'canCancel' => $canCancel,
+            'canEdit' => $canEdit,
+            'cancellationUnavailableReason' => $booking->status === 'confirmed' && ! $canCancel
+                ? 'Free cancellation expired two days before check-in. Contact the hotel to ask about available options.'
+                : null,
             'totalAmount' => (float) $booking->total_amount,
+            'currency' => $booking->currency,
             'baseAmount' => (float) $booking->base_amount,
             'appliedOffer' => $booking->applied_offer,
             'offerDiscountAmount' => (float) $booking->offer_discount_amount,
+            'taxRate' => (float) $booking->tax_rate,
+            'taxAmount' => (float) $booking->tax_amount,
+            'depositAmount' => (float) $booking->deposit_amount,
+            'paymentDueAt' => $booking->payment_due_at?->toISOString(),
+            'invoiceNumber' => $booking->invoice_number,
             'requests' => $booking->requests ?? '',
             'paymentStatus' => $booking->payment_status,
             'paymentMethod' => $booking->payment_method,
             'paidAt' => $booking->paid_at?->toISOString(),
+            'paymentTransactions' => $booking->paymentTransactions->map(fn ($transaction) => [
+                'type' => $transaction->kind,
+                'amount' => (float) $transaction->amount,
+                'currency' => $transaction->currency,
+                'method' => $transaction->method,
+                'status' => $transaction->status,
+                'recordedAt' => $transaction->occurred_at?->toISOString(),
+            ])->values(),
             'createdAt' => $booking->created_at?->toISOString(),
         ];
     }
@@ -901,7 +1064,7 @@ class HotelApiController extends Controller
     private function sendBookingNotification(Booking $booking, string $subject, string $body): void
     {
         $booking->loadMissing('guestProfile.user');
-        Mail::mailer('log')
+        Mail::mailer(config('mail.booking_mailer'))
             ->to($booking->guestProfile->user->email)
             ->send(new BookingNotification($subject, $body));
     }

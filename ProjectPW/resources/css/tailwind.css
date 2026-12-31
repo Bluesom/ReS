@@ -35,6 +35,12 @@ body {
     transform: translate(-50%, -50%);
 }
 
+.booking-modal-content {
+    max-height: calc(100vh - 2rem);
+    max-height: calc(100dvh - 2rem);
+    overflow-y: auto;
+}
+
 /* Shared page foundations and account visuals */
 .hero-shell {
     background-image:

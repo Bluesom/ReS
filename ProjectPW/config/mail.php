@@ -15,6 +15,11 @@ return [
 
     'default' => env('MAIL_MAILER', 'smtp'),
 
+    'booking_mailer' => env(
+        'BOOKING_MAILER',
+        env('APP_ENV') === 'production' ? env('MAIL_MAILER', 'smtp') : 'log'
+    ),
+
     /*
     |--------------------------------------------------------------------------
     | Mailer Configurations

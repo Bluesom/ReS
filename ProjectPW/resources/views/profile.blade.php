@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-currency="{{ config('billing.currency') }}">
 	<head>
 		<meta charset="UTF-8">
 		<meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -99,8 +99,7 @@
 								<a class="text-sm font-semibold text-clay underline decoration-clay underline-offset-4 transition hover:text-forest" href="{{ url('/book') }}">New request</a>
 							</div>
 							<p class="mb-5 rounded-sm border border-forest/10 bg-mist p-4 text-sm leading-6 text-ink/70">
-								Payment is made offline at the hotel; no online payment is collected here.
-								You can edit pending requests and cancel them at any time. Confirmed bookings can be cancelled before check-in.
+								Payments are recorded manually; no online payment is collected here. A 30% deposit is required to confirm a booking and the full balance is due one day before check-in. Confirmed bookings may be cancelled for a full refund up to two days before check-in.
 							</p>
 							<ul class="grid gap-4" id="bookings-list"></ul>
 							<p class="hidden rounded-sm border border-forest/10 bg-mist p-6 text-center text-sm text-ink/70" id="bookings-empty">No booking records are linked to this account yet.</p>

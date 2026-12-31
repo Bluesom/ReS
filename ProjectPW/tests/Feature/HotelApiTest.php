@@ -94,12 +94,51 @@ class HotelApiTest extends TestCase
         $this->getJson('/api/rooms')->assertUnauthorized();
         $this->withToken($token)->getJson('/api/rooms')
             ->assertOk()
-            ->assertJsonPath('0.id', 'R-101')
-            ->assertJsonPath('0.status', 'occupied');
+            ->assertJsonPath('data.0.id', 'R-101')
+            ->assertJsonPath('data.0.status', 'occupied')
+            ->assertJsonPath('per_page', 25);
         $this->withToken($token)->getJson('/api/auth/admin-session')
             ->assertOk()
             ->assertJsonPath('adminNumber', 'ADM-001');
         $this->withToken($token)->getJson('/api/offers?admin=true')->assertOk();
+    }
+
+    public function test_admin_booking_room_and_guest_collections_are_paginated(): void
+    {
+        $type = $this->roomType();
+        $guestOne = $this->guest('G-PAGE-1', 'page-one@example.test');
+        $guestTwo = $this->guest('G-PAGE-2', 'page-two@example.test');
+        $checkIn = now('UTC')->addDays(5)->toDateString();
+        $checkOut = now('UTC')->addDays(7)->toDateString();
+
+        foreach ([$guestOne, $guestTwo] as $index => $guest) {
+            Booking::query()->create([
+                'source_id' => 'B-PAGE-'.($index + 1),
+                'guest_profile_id' => $guest->guestProfile->id,
+                'room_type_id' => $type->id,
+                'check_in' => $checkIn,
+                'check_out' => $checkOut,
+                'guests' => 2,
+                'status' => 'pending',
+                'base_amount' => 360,
+                'total_amount' => 396,
+            ]);
+        }
+        $this->availableRoom($type, 'R-PAGE-1');
+        $this->availableRoom($type, 'R-PAGE-2');
+        $token = $this->jwtToken($this->admin());
+
+        foreach (['/api/bookings', '/api/rooms', '/api/guests'] as $endpoint) {
+            $this->withToken($token)->getJson($endpoint.'?page=2&per_page=1')
+                ->assertOk()
+                ->assertJsonCount(1, 'data')
+                ->assertJsonPath('current_page', 2)
+                ->assertJsonPath('last_page', 2)
+                ->assertJsonPath('per_page', 1)
+                ->assertJsonPath('total', 2);
+        }
+
+        $this->withToken($token)->getJson('/api/bookings?per_page=101')->assertStatus(400);
     }
 
     public function test_api_rejects_malformed_and_tampered_jwt_signatures(): void
@@ -233,14 +272,67 @@ class HotelApiTest extends TestCase
             'guests' => 2,
         ])->assertCreated()
             ->assertJsonPath('booking.status', 'pending')
-            ->assertJsonPath('booking.roomType', 'Lake View Room');
+            ->assertJsonPath('booking.roomType', 'Lake View Room')
+            ->assertJsonPath('booking.currency', 'IDR')
+            ->assertJsonPath('booking.baseAmount', 360)
+            ->assertJsonPath('booking.taxRate', 10)
+            ->assertJsonPath('booking.taxAmount', 36)
+            ->assertJsonPath('booking.depositAmount', 119)
+            ->assertJsonPath('booking.totalAmount', 396);
 
         $this->assertDatabaseHas('bookings', [
             'guest_profile_id' => $profile->id,
             'status' => 'pending',
             'room_id' => null,
+            'currency' => 'IDR',
+            'tax_amount' => 36,
         ]);
-        Mail::assertSent(BookingNotification::class);
+        Mail::assertQueued(BookingNotification::class);
+    }
+
+    public function test_availability_quote_includes_actual_inventory_and_tax_snapshot(): void
+    {
+        $type = $this->roomType();
+        $this->availableRoom($type, 'R-QUOTE');
+        $checkIn = now('UTC')->addDays(5)->toDateString();
+        $checkOut = now('UTC')->addDays(7)->toDateString();
+
+        $this->getJson('/api/availability?'.http_build_query([
+            'roomTypeId' => $type->source_id,
+            'checkIn' => $checkIn,
+            'checkOut' => $checkOut,
+            'guests' => 2,
+        ]))->assertOk()
+            ->assertJsonPath('available', true)
+            ->assertJsonPath('roomsAvailable', 1)
+            ->assertJsonPath('nights', 2)
+            ->assertJsonPath('subtotal', 360)
+            ->assertJsonPath('taxAmount', 36)
+            ->assertJsonPath('totalAmount', 396);
+    }
+
+    public function test_booking_creation_is_idempotent_for_a_retried_request(): void
+    {
+        Mail::fake();
+        $type = $this->roomType();
+        $this->availableRoom($type, 'R-IDEMP');
+        $guest = $this->guest('G-IDEMP', 'idempotency@example.test');
+        $token = $this->jwtToken($guest);
+        $payload = [
+            'roomTypeId' => $type->source_id,
+            'checkIn' => now('UTC')->addDays(5)->toDateString(),
+            'checkOut' => now('UTC')->addDays(7)->toDateString(),
+            'guests' => 2,
+        ];
+
+        $first = $this->withToken($token)->withHeader('Idempotency-Key', 'booking-request-123')
+            ->postJson('/api/auth/guest-bookings', $payload)->assertCreated();
+        $retry = $this->withToken($token)->withHeader('Idempotency-Key', 'booking-request-123')
+            ->postJson('/api/auth/guest-bookings', $payload)->assertOk();
+
+        $this->assertSame($first->json('booking.id'), $retry->json('booking.id'));
+        $this->assertDatabaseCount('bookings', 1);
+        Mail::assertQueued(BookingNotification::class, 1);
     }
 
     public function test_guest_booking_requires_an_available_room_for_the_requested_dates(): void
@@ -313,9 +405,6 @@ class HotelApiTest extends TestCase
             'status' => 'pending',
             'base_amount' => 360,
             'total_amount' => 360,
-            'payment_status' => 'paid',
-            'payment_method' => 'cash',
-            'paid_at' => now('UTC'),
         ]);
 
         $newCheckIn = now('UTC')->addDays(8)->toDateString();
@@ -327,7 +416,7 @@ class HotelApiTest extends TestCase
             'guests' => 3,
         ])->assertOk()
             ->assertJsonPath('booking.roomTypeId', $otherType->source_id)
-            ->assertJsonPath('booking.totalAmount', 600)
+            ->assertJsonPath('booking.totalAmount', 660)
             ->assertJsonPath('booking.paymentStatus', 'unpaid')
             ->assertJsonPath('booking.paymentMethod', null);
 
@@ -365,7 +454,7 @@ class HotelApiTest extends TestCase
             ->assertOk()
             ->assertJsonPath('booking.status', 'cancelled');
 
-        Mail::assertSent(BookingNotification::class, 3);
+        Mail::assertQueued(BookingNotification::class, 3);
     }
 
     public function test_guest_cannot_edit_another_guests_booking(): void
@@ -438,7 +527,7 @@ class HotelApiTest extends TestCase
             ->assertJsonPath('booking.status', 'cancelled');
     }
 
-    public function test_admin_can_record_an_offline_payment_and_send_a_local_mail_notice(): void
+    public function test_admin_can_record_an_offline_payment_and_queue_a_mail_notice(): void
     {
         Mail::fake();
         $guest = $this->guest('G-PAY', 'payment@example.test');
@@ -456,7 +545,8 @@ class HotelApiTest extends TestCase
             'base_amount' => 360,
             'total_amount' => 360,
         ]);
-        $adminToken = $this->jwtToken($this->admin());
+        $admin = $this->admin();
+        $adminToken = $this->jwtToken($admin);
 
         $this->withToken($adminToken)->patchJson('/api/bookings/B-PAY', [
             'paymentStatus' => 'paid',
@@ -470,7 +560,97 @@ class HotelApiTest extends TestCase
             'payment_status' => 'paid',
             'payment_method' => 'bank_transfer',
         ]);
-        Mail::assertSent(BookingNotification::class);
+        Mail::assertQueued(BookingNotification::class, function (BookingNotification $mail): bool {
+            return $mail->tries === 3 && $mail->backoff === [60, 300];
+        });
+    }
+
+    public function test_deposit_is_required_before_confirmation_and_refunds_are_ledger_events(): void
+    {
+        Mail::fake();
+        $guest = $this->guest('G-LEDGER', 'ledger@example.test');
+        $type = $this->roomType();
+        $room = $this->availableRoom($type, 'R-LEDGER');
+        $booking = Booking::query()->create([
+            'source_id' => 'B-LEDGER',
+            'guest_profile_id' => $guest->guestProfile->id,
+            'room_type_id' => $type->id,
+            'room_id' => $room->id,
+            'check_in' => now('UTC')->addDays(5)->toDateString(),
+            'check_out' => now('UTC')->addDays(7)->toDateString(),
+            'guests' => 2,
+            'status' => 'pending',
+            'currency' => 'IDR',
+            'base_amount' => 1000,
+            'total_amount' => 1000,
+            'deposit_amount' => 300,
+        ]);
+        $admin = $this->admin();
+        $adminToken = $this->jwtToken($admin);
+
+        $this->withToken($adminToken)->patchJson('/api/bookings/B-LEDGER', [
+            'status' => 'confirmed',
+            'roomId' => $room->source_id,
+        ])->assertStatus(409);
+
+        $this->withToken($adminToken)->patchJson('/api/bookings/B-LEDGER', [
+            'paymentStatus' => 'paid',
+            'paymentAmount' => 300,
+            'paymentMethod' => 'bank_transfer',
+        ], ['Idempotency-Key' => 'deposit-ledger-1'])->assertOk()
+            ->assertJsonPath('paymentStatus', 'partial');
+        $this->withToken($adminToken)->patchJson('/api/bookings/B-LEDGER', [
+            'status' => 'confirmed',
+            'roomId' => $room->source_id,
+        ])->assertOk()
+            ->assertJsonPath('status', 'confirmed');
+
+        $this->withToken($this->jwtToken($guest))->deleteJson('/api/auth/guest-bookings/B-LEDGER')
+            ->assertOk()
+            ->assertJsonPath('booking.paymentStatus', 'refund_pending');
+        $this->assertDatabaseHas('payment_transactions', [
+            'booking_id' => $booking->id,
+            'kind' => 'refund',
+            'status' => 'pending',
+            'amount' => 300,
+        ]);
+
+        $this->withToken($adminToken)->postJson('/api/bookings/B-LEDGER/refunds', [
+            'amount' => 300,
+            'method' => 'bank_transfer',
+        ], ['Idempotency-Key' => 'refund-ledger-1'])->assertOk()
+            ->assertJsonPath('paymentStatus', 'refunded');
+        $this->assertDatabaseHas('payment_transactions', [
+            'booking_id' => $booking->id,
+            'kind' => 'refund',
+            'status' => 'recorded',
+            'amount' => 300,
+            'recorded_by' => $admin->id,
+        ]);
+    }
+
+    public function test_confirmed_booking_cannot_be_cancelled_after_the_h_minus_two_cutoff(): void
+    {
+        $guest = $this->guest('G-CUTOFF', 'cutoff@example.test');
+        $type = $this->roomType();
+        $room = $this->availableRoom($type, 'R-CUTOFF');
+        Booking::query()->create([
+            'source_id' => 'B-CUTOFF',
+            'guest_profile_id' => $guest->guestProfile->id,
+            'room_type_id' => $type->id,
+            'room_id' => $room->id,
+            'check_in' => now('UTC')->addDay()->toDateString(),
+            'check_out' => now('UTC')->addDays(3)->toDateString(),
+            'guests' => 2,
+            'status' => 'confirmed',
+            'base_amount' => 360,
+            'total_amount' => 360,
+        ]);
+
+        $this->withToken($this->jwtToken($guest))->deleteJson('/api/auth/guest-bookings/B-CUTOFF')
+            ->assertStatus(409)
+            ->assertJsonPath('message', 'The free cancellation deadline has passed. Contact the hotel to ask about your booking.');
+        $this->assertDatabaseHas('bookings', ['source_id' => 'B-CUTOFF', 'status' => 'confirmed']);
     }
 
     public function test_password_reset_revokes_every_token_for_the_account(): void
@@ -606,6 +786,9 @@ class HotelApiTest extends TestCase
             'status' => 'confirmed',
             'roomId' => $room->source_id,
             'offerId' => 'O-200',
+            'paymentStatus' => 'paid',
+            'paymentMethod' => 'cash',
+            'paymentAmount' => 81,
         ])->assertOk()
             ->assertJsonPath('status', 'confirmed')
             ->assertJsonPath('roomId', 'R-101')

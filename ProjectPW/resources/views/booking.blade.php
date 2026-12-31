@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-currency="{{ config('billing.currency') }}">
 	<head>
 		<meta charset="UTF-8">
 		<meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -98,8 +98,7 @@
 							<p class="hidden rounded-sm border border-lake/30 bg-mist p-4 text-sm leading-6 text-forest sm:col-span-2" id="booking-form-status" role="status" aria-live="polite"></p>
 						</form>
 						<p class="mt-5 rounded-sm border border-forest/10 bg-mist p-4 text-sm leading-6 text-ink/70">
-							Your request is saved as pending and is not confirmed until the hotel approves it.
-							Payment is made offline at the hotel; this site does not collect online payments.
+							Your request is not confirmed until the hotel approves it. A 30% deposit is required for confirmation, with the balance due one day before check-in. Full refund requests are available until two days before check-in. Payments and refunds are recorded manually; this site does not collect online payments.
 						</p>
 					</div>
 				</div>

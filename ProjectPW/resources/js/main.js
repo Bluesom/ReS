@@ -1,4 +1,5 @@
 import { API_BASE_URL, apiFetch } from './api.js'
+import { formatCurrency } from './currency.js'
 import { navigateWithLoading } from './navigation.js'
 const resolveImagePath = (imagePath) => typeof imagePath === 'string'
     ? imagePath
@@ -78,7 +79,7 @@ if (publicOffers) {
                 const discountLabel = document.createElement('span')
                 discountLabel.textContent = offer.discountType === 'percentage'
                     ? `${offer.discountValue}% off`
-                    : `$${Number(offer.discountValue).toLocaleString()} off`
+                    : `${formatCurrency(offer.discountValue)} off`
                 badge.append(badgeIcon, discountLabel)
                 const title = document.createElement('h3')
                 title.className = 'mb-2 text-lg font-semibold text-forest'
@@ -511,10 +512,21 @@ document.querySelectorAll('.auth-form').forEach((form) => {
         const roomTypeSelect = bookingRequestForm.elements.namedItem('roomTypeId')
         const roomTypePreview = bookingRequestForm.querySelector('#room-type-preview')
         const guestCountSelect = bookingRequestForm.elements.namedItem('guests')
+        let availabilityQuote = null
+        let bookingIdempotencyKey = null
+        const resetBookingQuote = () => {
+            availabilityQuote = null
+            bookingIdempotencyKey = null
+            bookingSubmit.querySelector('.hero_cta_body').textContent = 'Check availability'
+        }
         const today = new Date().toISOString().slice(0, 10)
         arrivalInput.min = today
         departureInput.min = today
         bookingSubmit.disabled = true
+
+        ;[arrivalInput, departureInput, roomTypeSelect, guestCountSelect].forEach((input) => {
+            input.addEventListener('change', resetBookingQuote)
+        })
 
         const showBookingStatus = (message, isError = false) => {
             bookingStatus.textContent = message
@@ -563,7 +575,7 @@ document.querySelectorAll('.auth-form').forEach((form) => {
                             roomTypeSelect.replaceChildren(...roomTypes.map((roomType) => {
                                 const option = document.createElement('option')
                                 option.value = roomType.id
-                                option.textContent = `${roomType.name} — $${Number(roomType.ratePerNight).toLocaleString()} per night`
+                                option.textContent = `${roomType.name} — ${formatCurrency(roomType.ratePerNight)} per night`
                                 return option
                             }))
                             const updateRoomTypePreview = () => {
@@ -593,7 +605,7 @@ document.querySelectorAll('.auth-form').forEach((form) => {
                                 const capacity = Number(roomType.capacity) || 2
                                 const capacityText = document.createElement('p')
                                 capacityText.className = 'text-xs text-ink/55'
-                                capacityText.textContent = `Up to ${capacity} guests · $${Number(roomType.ratePerNight).toLocaleString()} per night`
+                                capacityText.textContent = `Up to ${capacity} guests · ${formatCurrency(roomType.ratePerNight)} per night`
                                 const features = [
                                     roomType.bedType ? `${roomType.bedType} bed` : '',
                                     roomType.sofa ? 'Sofa' : '',
@@ -631,11 +643,40 @@ document.querySelectorAll('.auth-form').forEach((form) => {
 
                         bookingSubmit.disabled = true
                         try {
+                            if (!availabilityQuote) {
+                                const parameters = new URLSearchParams({
+                                    checkIn: arrivalInput.value,
+                                    checkOut: departureInput.value,
+                                    guests: guestCountSelect.value,
+                                    roomTypeId: roomTypeSelect.value,
+                                })
+                                const availabilityResponse = await apiFetch(`${API_BASE_URL}/availability?${parameters}`)
+                                const quoteResult = await availabilityResponse.json()
+                                if (availabilityResponse.status === 401) {
+                                    sessionStorage.removeItem('guestToken')
+                                    sessionStorage.removeItem('guestName')
+                                    sessionStorage.removeItem('guestEmail')
+                                    navigateWithLoading('/login#login', { replace: true })
+                                    return
+                                }
+                                if (!availabilityResponse.ok) {
+                                    throw new Error(quoteResult.error || 'Could not check room availability.')
+                                }
+                                availabilityQuote = quoteResult
+                                showBookingStatus(
+                                    `${quoteResult.roomsAvailable} room(s) available. ${quoteResult.nights} night(s): ${formatCurrency(quoteResult.subtotal, quoteResult.currency)} before tax + ${formatCurrency(quoteResult.taxAmount, quoteResult.currency)} tax (${quoteResult.taxRate}%) = ${formatCurrency(quoteResult.totalAmount, quoteResult.currency)}. Deposit: ${formatCurrency(quoteResult.depositAmount, quoteResult.currency)}. Pay in full by ${new Date(quoteResult.paymentDueAt).toLocaleDateString()}. Free cancellation until ${quoteResult.cancellationDeadlineDays} days before check-in. Select “Send booking request” to continue.`
+                                )
+                                bookingSubmit.querySelector('.hero_cta_body').textContent = 'Send booking request'
+                                return
+                            }
+
+                            bookingIdempotencyKey ||= crypto.randomUUID()
                             const response = await apiFetch(`${API_BASE_URL}/auth/guest-bookings`, {
                                 method: 'POST',
                                 headers: {
                                     Authorization: 'Bearer ' + guestToken,
                                     'Content-Type': 'application/json',
+                                    'Idempotency-Key': bookingIdempotencyKey,
                                 },
                                 body: JSON.stringify({
                                     checkIn: arrivalInput.value,
@@ -653,13 +694,14 @@ document.querySelectorAll('.auth-form').forEach((form) => {
                                 return
                             }
                             if (!response.ok) throw new Error(result.error || result.message || 'Could not save your request.')
-                            showBookingStatus(`${result.message} Booking reference: ${result.booking.id}.`)
+                            showBookingStatus(`${result.message} Booking reference: ${result.booking.id}. Total ${formatCurrency(result.booking.totalAmount, result.booking.currency)} including tax. Invoice ${result.booking.invoiceNumber}.`)
                             bookingRequestForm.reset()
+                            resetBookingQuote()
                             arrivalInput.min = today
                             departureInput.min = today
                         } catch (error) {
                             showBookingStatus(error instanceof TypeError
-                                ? 'Could not connect to the account service. Make sure the API is running with npm run api.'
+                                ? 'Could not connect to the account service. Make sure the API is running and try again.'
                                 : error.message, true)
                         } finally {
                             bookingSubmit.disabled = false
@@ -896,20 +938,22 @@ if (document.querySelector('#profile-edit-form')) {
                 .map((booking) => {
                     const nights = nightsBetween(booking.checkIn, booking.checkOut)
                     const bookingStatus = String(booking.status || '').trim().toLowerCase()
-                    const canEdit = bookingStatus === 'pending'
-                    const canCancel = bookingStatus === 'pending' ||
-                        (bookingStatus === 'confirmed' && booking.checkIn > todayIso())
+                    const canEdit = booking.canEdit ?? bookingStatus === 'pending'
+                    const canCancel = booking.canCancel ?? (bookingStatus === 'pending' ||
+                        (bookingStatus === 'confirmed' && booking.checkIn > todayIso()))
                     const paymentMethod = booking.paymentMethod === 'bank_transfer' ? 'Bank transfer' : 'Cash'
                     const changeNote = canEdit
                         ? ''
-                        : bookingStatus === 'confirmed' && canCancel
-                            ? 'Confirmed bookings can be cancelled before check-in, but not edited.'
-                            : booking.checkIn <= todayIso()
-                                ? 'Changes are unavailable after check-in day.'
-                                : `Changes are unavailable for ${statusLabel(booking.status).toLowerCase()} bookings.`
+                        : booking.cancellationUnavailableReason ||
+                            (bookingStatus === 'confirmed' && canCancel
+                                ? 'Confirmed bookings cannot be edited. Cancel for a full refund up to two days before check-in.'
+                                : booking.checkIn <= todayIso()
+                                    ? 'Changes are unavailable after check-in day.'
+                                    : `Changes are unavailable for ${statusLabel(booking.status).toLowerCase()} bookings.`)
                     const actions = [
                         canEdit ? `<button type="button" class="booking-edit-btn min-h-11 flex-1 rounded-full border border-forest/20 px-4 py-2 text-xs font-semibold text-forest hover:bg-mist sm:flex-none" data-booking-id="${escapeHtml(booking.id)}">Edit request</button>` : '',
                         canCancel ? `<button type="button" class="booking-cancel-btn min-h-11 flex-1 rounded-full border border-clay/40 px-4 py-2 text-xs font-semibold text-clay hover:bg-clay/10 sm:flex-none" data-booking-id="${escapeHtml(booking.id)}">Cancel booking</button>` : '',
+                        `<button type="button" class="booking-invoice-btn min-h-11 flex-1 rounded-full border border-forest/20 px-4 py-2 text-xs font-semibold text-forest hover:bg-mist sm:flex-none" data-booking-id="${escapeHtml(booking.id)}">Invoice / receipt</button>`,
                     ].filter(Boolean).join('')
                     return `
                     <li class="flex flex-col gap-4 rounded-md border border-forest/10 bg-white p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
@@ -920,7 +964,8 @@ if (document.querySelector('#profile-edit-form')) {
                             </div>
                             <p class="text-sm text-ink/70"><i class="fa-regular fa-calendar mr-2 text-clay" aria-hidden="true"></i>${fmt(booking.checkIn)} → ${fmt(booking.checkOut)} · ${nights} night${nights === 1 ? '' : 's'}</p>
                             <p class="mt-1 text-xs text-ink/55">${escapeHtml(booking.id)} · ${booking.guests} guest${booking.guests === 1 ? '' : 's'}</p>
-                            <p class="mt-1 text-xs text-ink/55">$${Number(booking.totalAmount).toLocaleString()} · Payment: ${booking.paymentStatus === 'paid' ? `Paid (${paymentMethod})` : 'Unpaid'}</p>
+                            <p class="mt-1 text-xs text-ink/55">${formatCurrency(booking.totalAmount, booking.currency)} including ${formatCurrency(booking.taxAmount, booking.currency)} tax · ${escapeHtml(statusLabel(booking.paymentStatus || 'unpaid'))}${booking.paymentStatus === 'paid' ? ` (${paymentMethod})` : ''}</p>
+                            <p class="mt-1 text-xs text-ink/55">Deposit ${formatCurrency(booking.depositAmount, booking.currency)} · Invoice ${escapeHtml(booking.invoiceNumber || 'pending')}</p>
                             ${changeNote ? `<p class="mt-2 text-xs leading-5 text-ink/55">${escapeHtml(changeNote)}</p>` : ''}
                         </div>
                         ${actions ? `<div class="flex w-full flex-wrap gap-2 sm:w-auto">${actions}</div>` : ''}
@@ -952,7 +997,7 @@ if (document.querySelector('#profile-edit-form')) {
                 const roomTypes = await response.json()
                 if (!response.ok) throw new Error(roomTypes.error || roomTypes.message || 'Could not load room types.')
                 roomTypeSelect.replaceChildren(...roomTypes.map((roomType) =>
-                    new Option(`${roomType.name} — $${Number(roomType.ratePerNight).toLocaleString()} per night`, roomType.id)
+                    new Option(`${roomType.name} — ${formatCurrency(roomType.ratePerNight)}/night`, roomType.id)
                 ))
                 roomTypeSelect.value = booking.roomTypeId
                 const checkInInput = bookingEditForm.elements.namedItem('checkIn')
@@ -972,6 +1017,63 @@ if (document.querySelector('#profile-edit-form')) {
         }
 
         $('#bookings-list').addEventListener('click', async (event) => {
+            const invoiceButton = event.target.closest('.booking-invoice-btn')
+            if (invoiceButton) {
+                const invoiceWindow = window.open('', '_blank')
+                if (!invoiceWindow) {
+                    showMessage(profileStatus, 'Allow pop-ups to open the printable invoice.')
+                    return
+                }
+                invoiceWindow.opener = null
+                invoiceWindow.document.open()
+                invoiceWindow.document.write('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Invoice</title><style>body{font:16px system-ui,sans-serif;max-width:760px;margin:3rem auto;padding:0 1rem;color:#17251f}h1{color:#244b3b}dt{font-weight:700;margin-top:1rem}dd{margin:0}.notice{margin-top:2rem;color:#765b21;font-size:.9rem}@media print{button{display:none}}</style></head><body><main id="invoice"></main></body></html>')
+                invoiceWindow.document.close()
+                const invoiceHost = invoiceWindow.document.querySelector('#invoice')
+                try {
+                    const response = await apiFetch(`${API_BASE_URL}/auth/guest-bookings/${encodeURIComponent(invoiceButton.dataset.bookingId)}/invoice`, {
+                        headers: { Authorization: `Bearer ${sessionStorage.getItem('guestToken') || ''}` },
+                    })
+                    const invoice = await response.json()
+                    if (!response.ok) throw new Error(invoice.error || 'Could not load the invoice.')
+                    const heading = invoiceWindow.document.createElement('h1')
+                    heading.textContent = 'Reservation invoice / receipt'
+                    invoiceHost.append(heading)
+                    const addLine = (label, value) => {
+                        const term = invoiceWindow.document.createElement('dt')
+                        term.textContent = label
+                        const description = invoiceWindow.document.createElement('dd')
+                        description.textContent = value
+                        invoiceHost.append(term, description)
+                    }
+                    addLine('Invoice', invoice.invoiceNumber)
+                    addLine('Guest', invoice.guestName)
+                    addLine('Booking', invoice.bookingId)
+                    addLine('Stay', `${invoice.checkIn} to ${invoice.checkOut} · ${invoice.roomType}`)
+                    addLine('Subtotal', formatCurrency(invoice.subtotal, invoice.currency))
+                    addLine('Discount', formatCurrency(invoice.discount, invoice.currency))
+                    addLine(`Tax (${invoice.taxRate}%)`, formatCurrency(invoice.taxAmount, invoice.currency))
+                    addLine('Total', formatCurrency(invoice.total, invoice.currency))
+                    invoice.paymentTransactions.forEach((transaction) => {
+                        addLine(`${statusLabel(transaction.type)} · ${transaction.method || 'manual'} · ${transaction.recordedAt || ''}`, formatCurrency(transaction.amount, transaction.currency))
+                    })
+                    const notice = invoiceWindow.document.createElement('p')
+                    notice.className = 'notice'
+                    notice.textContent = invoice.identityNotice
+                    invoiceHost.append(notice)
+                    const printButton = invoiceWindow.document.createElement('button')
+                    printButton.textContent = 'Print / save as PDF'
+                    printButton.addEventListener('click', () => invoiceWindow.print())
+                    invoiceHost.append(printButton)
+                    invoiceWindow.document.title = invoice.invoiceNumber
+                } catch (error) {
+                    invoiceWindow.close()
+                    showMessage(profileStatus, error instanceof TypeError
+                        ? 'Could not connect to the invoice service. Try again.'
+                        : error.message)
+                }
+                return
+            }
+
             const editButton = event.target.closest('.booking-edit-btn')
             if (editButton) {
                 const booking = bookings.find((item) => item.id === editButton.dataset.bookingId)

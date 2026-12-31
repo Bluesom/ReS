@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-currency="{{ config('billing.currency') }}">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -384,7 +384,7 @@
                 <label class="grid gap-2 text-sm font-semibold text-ink">Discount type
                     <select name="discountType" required class="min-h-11 rounded-sm border border-forest/20 bg-paper px-3 font-normal">
                         <option value="percentage">Percentage</option>
-                        <option value="fixed">Fixed amount (USD)</option>
+                        <option value="fixed">Fixed amount ({{ config('billing.currency') }})</option>
                     </select>
                 </label>
                 <label class="grid gap-2 text-sm font-semibold text-ink">Discount value
@@ -441,7 +441,7 @@
             <label class="grid gap-2 text-sm font-semibold text-ink">Name<input name="name" maxlength="80" required class="min-h-11 rounded-sm border border-forest/20 bg-paper px-3 font-normal"></label>
             <label class="grid gap-2 text-sm font-semibold text-ink">Description<textarea name="description" maxlength="1000" rows="4" required class="rounded-sm border border-forest/20 bg-paper px-3 py-2 font-normal"></textarea></label>
             <div class="grid gap-4 sm:grid-cols-2">
-                <label class="grid gap-2 text-sm font-semibold text-ink">Rate per night (USD)<input name="ratePerNight" type="number" min="0" step="0.01" required class="min-h-11 rounded-sm border border-forest/20 bg-paper px-3 font-normal"></label>
+                <label class="grid gap-2 text-sm font-semibold text-ink">Rate per night ({{ config('billing.currency') }})<input name="ratePerNight" type="number" min="0" step="1" required class="min-h-11 rounded-sm border border-forest/20 bg-paper px-3 font-normal"></label>
                 <label class="grid gap-2 text-sm font-semibold text-ink">Maximum guests<input name="capacity" type="number" min="1" max="20" step="1" required class="min-h-11 rounded-sm border border-forest/20 bg-paper px-3 font-normal"></label>
             </div>
             <fieldset class="grid gap-4 rounded-sm border border-forest/10 p-4">
@@ -532,7 +532,7 @@
 
     <!-- BOOKING DETAILS MODAL -->
     <div id="booking-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-ink/50 p-4">
-        <div class="w-full max-w-lg rounded-md bg-white p-6 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+        <div class="booking-modal-content w-full max-w-lg rounded-md bg-white p-6 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="modal-title">
             <div class="mb-5 flex items-start justify-between">
                 <h2 id="modal-title" class="text-lg font-semibold text-forest">Booking details</h2>
                 <button id="modal-close" type="button" class="grid size-8 place-items-center rounded-full text-ink/50 transition hover:bg-mist hover:text-ink" aria-label="Close">
@@ -570,8 +570,9 @@
                     <dd id="modal-check-out" class="font-medium text-ink"></dd>
                 </div>
                 <div class="col-span-2">
-                    <dt class="text-xs uppercase tracking-wide text-ink/50">Total amount</dt>
+                    <dt class="text-xs uppercase tracking-wide text-ink/50">Total including tax</dt>
                     <dd id="modal-total" class="font-medium text-ink"></dd>
+                    <dd id="modal-price-breakdown" class="mt-1 text-xs text-ink/55"></dd>
                 </div>
                 <div class="col-span-2">
                     <dt class="mb-1 text-xs uppercase tracking-wide text-ink/50">Offer applied</dt>
@@ -600,11 +601,12 @@
                 </select>
             </div>
             <div class="mt-5">
-                <label class="mb-2 block text-xs font-semibold uppercase tracking-wide text-ink/50" for="modal-payment-status">Offline payment</label>
-                <select id="modal-payment-status" class="w-full rounded-sm border border-forest/20 bg-paper px-3 py-2 text-sm outline-none focus:border-lake focus:ring-2 focus:ring-lake/20">
-                    <option value="unpaid">Unpaid</option>
-                    <option value="paid">Paid</option>
-                </select>
+                <p class="mb-2 text-xs font-semibold uppercase tracking-wide text-ink/50">Recorded payments</p>
+                <p id="modal-payment-status" class="text-sm font-semibold text-forest"></p>
+                <ul id="modal-payment-history" class="mt-2 grid gap-1 text-xs text-ink/65"></ul>
+                <label class="mb-2 mt-3 block text-xs font-semibold uppercase tracking-wide text-ink/50" for="modal-payment-amount">Record offline payment amount</label>
+                <input id="modal-payment-amount" type="number" min="1" step="1" class="w-full rounded-sm border border-forest/20 bg-paper px-3 py-2 text-sm outline-none focus:border-lake focus:ring-2 focus:ring-lake/20">
+                <p id="modal-payment-hint" class="mt-1 text-xs text-ink/55"></p>
                 <label class="mb-2 mt-3 block text-xs font-semibold uppercase tracking-wide text-ink/50" for="modal-payment-method">Payment method</label>
                 <select id="modal-payment-method" class="w-full rounded-sm border border-forest/20 bg-paper px-3 py-2 text-sm outline-none focus:border-lake focus:ring-2 focus:ring-lake/20">
                     <option value="">Choose method</option>
@@ -612,6 +614,18 @@
                     <option value="bank_transfer">Bank transfer</option>
                 </select>
                 <p class="mt-2 text-xs text-ink/55">Record only payments received offline. No card details are collected.</p>
+                <button id="modal-payment-record" type="button" class="mt-3 rounded-full border border-forest/20 px-4 py-2 text-xs font-semibold text-forest hover:bg-mist">Record payment</button>
+                <div id="modal-refund-controls" class="mt-4 hidden border-t border-forest/10 pt-4">
+                    <label class="mb-2 block text-xs font-semibold uppercase tracking-wide text-ink/50" for="modal-refund-amount">Requested refund to complete</label>
+                    <input id="modal-refund-amount" type="number" min="1" step="1" class="w-full rounded-sm border border-forest/20 bg-paper px-3 py-2 text-sm outline-none focus:border-lake focus:ring-2 focus:ring-lake/20">
+                    <label class="mb-2 mt-3 block text-xs font-semibold uppercase tracking-wide text-ink/50" for="modal-refund-method">Offline refund method</label>
+                    <select id="modal-refund-method" class="w-full rounded-sm border border-forest/20 bg-paper px-3 py-2 text-sm outline-none focus:border-lake focus:ring-2 focus:ring-lake/20">
+                        <option value="">Choose method</option>
+                        <option value="cash">Cash</option>
+                        <option value="bank_transfer">Bank transfer</option>
+                    </select>
+                    <button id="modal-refund-record" type="button" class="mt-3 rounded-full border border-clay/40 px-4 py-2 text-xs font-semibold text-clay hover:bg-clay/10">Record refund</button>
+                </div>
             </div>
 
             <div class="mt-6 flex justify-end gap-3">

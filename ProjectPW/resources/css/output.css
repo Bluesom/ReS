@@ -1683,6 +1683,12 @@ body {
   overflow-y: auto;
   transform: translate(-50%, -50%);
 }
+
+.booking-modal-content {
+  max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+}
 .hero-shell {
   background-image: radial-gradient(ellipse at left bottom, rgba(0, 0, 0, 0.72) 0%, rgba(0, 0, 0, 0.42) 45%, rgba(0, 0, 0, 0.08) 100%), var(--hero-background-image);
 }
