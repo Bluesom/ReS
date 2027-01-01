@@ -118,3 +118,6 @@ The bundled sample contains a room marked `occupied`. Add or mark a room
 - `Unknown database` or `Access denied`: start MySQL and check the `DB_*` values
   in your local `.env`.
 - Do not commit `.env`; it contains machine-specific settings and secrets.
+
+## PROMOTIONAL VIDEO
+https://www.instagram.com/reel/DhMw5qqS6Vi/?utm_source=ig_web_copy_link&hvrq=MzRlODBiNWFlZA==&avpt=MzRlODBiNWFlZA==
